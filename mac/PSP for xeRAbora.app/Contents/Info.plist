@@ -5,8 +5,8 @@
   <key>CFBundleName</key><string>PSP for xeRAbora</string>
   <key>CFBundleDisplayName</key><string>PSP for xeRAbora</string>
   <key>CFBundleIdentifier</key><string>dev.avetis.psp-for-xerabora</string>
-  <key>CFBundleVersion</key><string>1.1.0</string>
-  <key>CFBundleShortVersionString</key><string>1.1.0</string>
+  <key>CFBundleVersion</key><string>1.0.0</string>
+  <key>CFBundleShortVersionString</key><string>1.0.0</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>launcher</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>

@@ -98,5 +98,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: PSP-for-xeRAbora-${{ env.VERSION }}
-          path: dist/PSP-for-xeRAbora-${{ env.VERSION }}.zip
+          path: dist/PSP-for-xeRAbora-${{ env.VERSION }}-*.zip
           if-no-files-found: error

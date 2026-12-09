@@ -75,8 +75,10 @@ not part of this release.
 
 ## Setup
 
-1. **Download** `PSP-for-xeRAbora-<version>.zip` from the
-   [latest release](../../releases/latest) and unzip it.
+1. **Download** the zip for your computer from the
+   [latest release](../../releases/latest),
+   `PSP-for-xeRAbora-<version>-Windows.zip` or
+   `PSP-for-xeRAbora-<version>-Mac.zip`, and unzip it.
 2. **On the PSP,** connect it over USB and copy the `PSP` folder from the
    zip to the root of the memory stick. You get
    `ms0:/SEPLUGINS/pspforxerabora/` with two files in it.
