@@ -88,6 +88,8 @@ jobs:
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
+          elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            VERSION="$(cat VERSION)"          # the zip to attach to the next release
           else
             VERSION="dev-${GITHUB_SHA::7}"
           fi

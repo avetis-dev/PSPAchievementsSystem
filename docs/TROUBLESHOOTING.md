@@ -6,8 +6,9 @@ what happened instead of guessing.
 
 ## The two logs
 
-- **On the Mac:** `mac/logs/bridge.log`. The **Log** button in the app's
-  window opens it. `xerabora.log` and `usbhostfs.log` sit next to it.
+- **On the computer:** `bridge.log` in `windows\logs` or `mac/logs`. The
+  **Log** button in the app's window opens it. `xerabora.log` and
+  `usbhostfs.log` sit next to it.
 - **On the PSP:** `ms0:/SEPLUGINS/pspforxerabora/log.txt`. Connect the PSP
   over USB to copy it.
 
@@ -23,7 +24,29 @@ Many odd states go away with a clean start of both sides:
 2. On the PSP, quit the game with HOME → Exit.
 3. Start the app again, then start the game.
 
-## Common problems
+## Common problems: Windows
+
+**Windows says it protected your PC.**
+The app is new and not code-signed, so SmartScreen does not know it yet.
+Press **More info → Run anyway**.
+
+**The app runs but the PSP is never found.**
+The PSP needs its USB driver, once: see *Windows* in the
+[setup](../README.md#windows). Zadig lists the PSP only while a game runs
+with the plugin on, and only with **Options → List All Devices** ticked.
+If WinUSB does not work for you, try **libusbK** in Zadig the same way.
+
+**"xerabora.exe was not found".**
+Put `xerabora.exe` from the
+[xeRAbora releases](https://github.com/hacan359/xerabora/releases) next to
+`PSP for xeRAbora.exe` (or into Downloads) and start the app again.
+
+**"The USB link stopped".**
+Read `windows\logs\usbhostfs.log`. Another program may hold the PSP
+(for example a second copy of this app, or PSPLINK); close it and start
+the app again.
+
+## Common problems: Mac and both
 
 **The app says it must be in the `mac` folder.**
 macOS ran the downloaded app from a hidden quarantine copy. The app removes
@@ -36,7 +59,7 @@ The first start builds the USB part and needs Apple's Command Line Tools.
 If macOS offers to install them, accept, wait for the install, and start
 the app again. The details are in `mac/logs/setup.log`.
 
-**The xeRAbora client is not found.**
+**The xeRAbora client is not found (Mac).**
 Put `xerabora-macos` from the
 [xeRAbora releases](https://github.com/hacan359/xerabora/releases) into the
 `mac` folder (or into Downloads) and start the app again.
@@ -63,7 +86,7 @@ in for a minute, then try again.
 Recordings are sent when the PSP next connects, before the live game
 starts. Check `bridge.log` for the lines that start with 📼. If the client
 changed the set in the meantime, the bridge puts the recording in
-`mac/host0/recordings/mismatch/` instead of guessing.
+`host0/recordings/mismatch/` (next to the app) instead of guessing.
 
 **I used the old PSP Achievements System.**
 Remove the lines with `PSPAchievementsNG.prx` or `PspAchievements.prx` from
