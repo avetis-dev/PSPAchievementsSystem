@@ -38,9 +38,41 @@ jobs:
       - name: Run tests
         run: make test
 
+  windows:
+    name: Windows app
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cygwin/cygwin-install-action@v4
+        with:
+          packages: gcc-core make pkgconf bzip2 tar
+      - name: Build usbhostfs_pc.exe (Cygwin, libusb linked in)
+        shell: C:\cygwin\bin\bash.exe --noprofile --norc -eo pipefail -o igncr '{0}'
+        run: |
+          export PATH=/usr/local/bin:/usr/bin:$PATH
+          cd "$(cygpath -u "$GITHUB_WORKSPACE")"
+          win/build_usbhostfs.sh out
+          cp /usr/bin/cygwin1.dll out/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build "PSP for xeRAbora.exe"
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pyinstaller
+          python -m PyInstaller --noconfirm --onefile --windowed --name "PSP for xeRAbora" `
+            --icon win/app.ico --paths mac win/psp_for_xerabora.py
+          Copy-Item "dist/PSP for xeRAbora.exe" out/
+          Copy-Item win/app.ico out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-bin
+          path: out/
+          if-no-files-found: error
+
   package:
     name: Release package
-    needs: [plugin, test]
+    needs: [plugin, test, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +80,10 @@ jobs:
         with:
           name: pspforxerabora-prx
           path: .
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-bin
+          path: win-bin
       - name: Pack the zip
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
@@ -56,7 +92,7 @@ jobs:
             VERSION="dev-${GITHUB_SHA::7}"
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          scripts/make_release.sh "$VERSION"
+          WIN_DIR=win-bin scripts/make_release.sh "$VERSION"
       - uses: actions/upload-artifact@v4
         with:
           name: PSP-for-xeRAbora-${{ env.VERSION }}

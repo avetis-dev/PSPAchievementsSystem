@@ -122,51 +122,109 @@ def achievement_info(ach_id):
     return info
 
 
-def parse_bmp(data):
-    """24/32-bit uncompressed BMP -> (w, h, RGB bytes top-down)."""
-    if data[:2] != b"BM":
-        raise ValueError("not a BMP")
-    off, = struct.unpack_from("<I", data, 10)
-    w, h = struct.unpack_from("<ii", data, 18)
-    bpp, = struct.unpack_from("<H", data, 28)
-    comp, = struct.unpack_from("<I", data, 30)
-    if bpp not in (24, 32) or comp not in (0, 3):
-        raise ValueError(f"BMP {bpp} bpp, compression {comp}")
-    top_down = h < 0
-    h = abs(h)
-    stride = ((w * bpp // 8) + 3) & ~3
+def decode_png(data):
+    """PNG -> (w, h, RGB bytes), in plain Python: 8-bit greyscale / RGB /
+    palette / alpha, not interlaced (what RetroAchievements badges are).
+    Transparent pixels are laid over the card's dark background."""
+    import zlib
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    pos, idat, plte, trns = 8, b"", b"", b""
+    w = h = depth = ctype = 0
+    while pos < len(data):
+        n, kind = struct.unpack_from(">I4s", data, pos)
+        body = data[pos + 8: pos + 8 + n]
+        pos += 12 + n
+        if kind == b"IHDR":
+            w, h, depth, ctype, _, _, interlace = struct.unpack(">IIBBBBB", body)
+            if interlace:
+                raise ValueError("interlaced PNG")
+        elif kind == b"PLTE":
+            plte = body
+        elif kind == b"tRNS":
+            trns = body
+        elif kind == b"IDAT":
+            idat += body
+        elif kind == b"IEND":
+            break
+    chans = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[ctype]
+    if depth != 8 and not (ctype == 3 and depth in (1, 2, 4)):
+        raise ValueError(f"PNG depth {depth}")
+    raw = zlib.decompress(idat)
+    bpp = max(1, chans * depth // 8)                  # bytes per pixel, for the filters
+    stride = (w * chans * depth + 7) // 8
+    prev = bytearray(stride)
+    rows, i = [], 0
+    for _ in range(h):
+        f = raw[i]
+        line = bytearray(raw[i + 1: i + 1 + stride])
+        i += 1 + stride
+        for x in range(stride):
+            a = line[x - bpp] if x >= bpp else 0
+            b = prev[x]
+            c = prev[x - bpp] if x >= bpp else 0
+            if f == 1:
+                line[x] = (line[x] + a) & 255
+            elif f == 2:
+                line[x] = (line[x] + b) & 255
+            elif f == 3:
+                line[x] = (line[x] + ((a + b) >> 1)) & 255
+            elif f == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(line)
+        prev = line
+    bg = (14, 20, 34)
     out = bytearray()
-    for y in range(h):
-        row = off + (y if top_down else h - 1 - y) * stride
+    for line in rows:
         for x in range(w):
-            b, g, r = data[row + x * bpp // 8: row + x * bpp // 8 + 3]
-            out += bytes((r, g, b))
+            if ctype == 3:
+                per = 8 // depth
+                idx = (line[x // per] >> (8 - depth * (x % per + 1))) & ((1 << depth) - 1)
+                r, g, b = plte[idx * 3: idx * 3 + 3]
+                al = trns[idx] if idx < len(trns) else 255
+            elif ctype == 0:
+                r = g = b = line[x]; al = 255
+            elif ctype == 4:
+                r = g = b = line[2 * x]; al = line[2 * x + 1]
+            elif ctype == 2:
+                r, g, b = line[3 * x: 3 * x + 3]; al = 255
+            else:
+                r, g, b, al = line[4 * x: 4 * x + 4]
+            out += bytes((bg[0] + (r - bg[0]) * al // 255, bg[1] + (g - bg[1]) * al // 255,
+                          bg[2] + (b - bg[2]) * al // 255))
     return w, h, bytes(out)
 
 
+def resize_rgb(w, h, rgb, size):
+    """Box-filter resize of RGB bytes to size x size."""
+    out = bytearray()
+    for y in range(size):
+        y0, y1 = y * h // size, max(y * h // size + 1, (y + 1) * h // size)
+        for x in range(size):
+            x0, x1 = x * w // size, max(x * w // size + 1, (x + 1) * w // size)
+            acc = [0, 0, 0]
+            n = 0
+            for yy in range(y0, y1):
+                for xx in range(x0, x1):
+                    p = (yy * w + xx) * 3
+                    acc[0] += rgb[p]; acc[1] += rgb[p + 1]; acc[2] += rgb[p + 2]
+                    n += 1
+            out += bytes(v // n for v in acc)
+    return bytes(out)
+
+
 def badge_pixels(badge_name):
-    """Downloads the badge and makes it 48x48 RGB888 (macOS: sips; else Pillow)."""
+    """Downloads the badge and makes it 48x48 RGB888 (plain Python, any OS)."""
     if not badge_name:
         return None
-    import os, tempfile
     try:
         req = urllib.request.Request(BADGE_URL.format(badge_name), headers={"User-Agent": "PSP-for-xeRAbora-bridge/1.0"})
         with urllib.request.urlopen(req, timeout=4) as r:
             png = r.read()
-        with tempfile.TemporaryDirectory() as d:
-            src, dst = os.path.join(d, "b.png"), os.path.join(d, "b.bmp")
-            open(src, "wb").write(png)
-            try:
-                subprocess.run(["sips", "-z", str(BADGE_SIZE), str(BADGE_SIZE), "-s", "format", "bmp", src, "--out", dst],
-                               check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                w, h, rgb = parse_bmp(open(dst, "rb").read())
-            except (OSError, subprocess.CalledProcessError):
-                from PIL import Image  # not on macOS by default; sips is used there
-                im = Image.open(src).convert("RGB").resize((BADGE_SIZE, BADGE_SIZE))
-                w, h, rgb = BADGE_SIZE, BADGE_SIZE, im.tobytes()
-        if (w, h) != (BADGE_SIZE, BADGE_SIZE):
-            return None
-        return rgb
+        w, h, rgb = decode_png(png)
+        return resize_rgb(w, h, rgb, BADGE_SIZE)
     except Exception:
         return None
 
@@ -183,9 +241,18 @@ def log(msg):
         print(f"\r{time.strftime('%H:%M:%S')}  {msg}" + " " * 20, flush=True)
 
 
+NOTIFY_HOOK = None   # set by the Windows app: called as NOTIFY_HOOK(title, text, sound)
+
+
 def notify(title, text, sound=False):
-    """macOS notification (only with --notify)."""
-    if not NOTIFY:
+    """A notification: the Windows app's hook, or macOS Notification Center (with --notify)."""
+    if NOTIFY_HOOK:
+        try:
+            NOTIFY_HOOK(title, text, sound)
+        except Exception:  # noqa: BLE001 - a notification must never stop the bridge
+            pass
+        return
+    if not NOTIFY or sys.platform != "darwin":
         return
     def q(t):
         return t.replace("\\", "\\\\").replace('"', '\\"')
@@ -197,12 +264,16 @@ def notify(title, text, sound=False):
 
 
 def ding():
-    if NOTIFY:
+    if NOTIFY_HOOK or NOTIFY:
         return  # the notification plays the sound
     try:
-        subprocess.Popen(["afplay", "/System/Library/Sounds/Glass.aiff"],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except OSError:
+        if sys.platform == "win32":
+            import winsound
+            winsound.MessageBeep(winsound.MB_ICONASTERISK)
+        else:
+            subprocess.Popen(["afplay", "/System/Library/Sounds/Glass.aiff"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:  # noqa: BLE001
         pass
 
 
@@ -889,8 +960,21 @@ def keyboard():
             CURRENT.test_notice()
 
 
+def serve(client="127.0.0.1:18194", usb=f"{USB_HOST}:{USB_PORT}", stop=None):
+    """Runs the bridge until stop (a threading.Event) is set: reconnects
+    to usbhostfs_pc and to the client whenever either goes away."""
+    ch, cp = client.split(":")
+    uh, up = usb.split(":")
+    while stop is None or not stop.is_set():
+        link = UsbLink(uh, int(up))
+        link.connect()
+        Bridge(link, Client(ch, int(cp))).run()
+        time.sleep(1)
+
+
 def main():
-    threading.Thread(target=keyboard, daemon=True).start()
+    if sys.stdin is not None:
+        threading.Thread(target=keyboard, daemon=True).start()
     ap = argparse.ArgumentParser(description="PSP for xeRAbora: bridge between the PSP and the xeRAbora client")
     ap.add_argument("--client", default="127.0.0.1:18194", help="xeRAbora client address")
     ap.add_argument("--usb", default=f"{USB_HOST}:{USB_PORT}", help="usbhostfs_pc channel 4")
@@ -899,7 +983,7 @@ def main():
     ap.add_argument("--test-file", help="show a test notice on the PSP when this file appears")
     ap.add_argument("--recordings", help="folder the PSP copies offline recordings to (host0:/recordings)")
     ap.add_argument("--replay-speed", type=int, default=10, help="offline replay speed (x real time)")
-    ap.add_argument("--lang", default="", help="language of the notifications: en, pt, es, ru (default: the Mac's)")
+    ap.add_argument("--lang", default="", help="language of the notifications: en, pt, es, ru (default: the computer's)")
     a = ap.parse_args()
     set_lang(a.lang)
     global LOG_MODE, NOTIFY, TEST_FILE, RECORDINGS_DIR, REPLAY_SPEED
@@ -907,14 +991,8 @@ def main():
     if a.recordings:
         RECORDINGS_DIR = a.recordings
     REPLAY_SPEED = max(1, a.replay_speed)
-    ch, cp = a.client.split(":")
-    uh, up = a.usb.split(":")
     try:
-        while True:
-            usb = UsbLink(uh, int(up))
-            usb.connect()
-            Bridge(usb, Client(ch, int(cp))).run()
-            time.sleep(1)
+        serve(a.client, a.usb)
     except KeyboardInterrupt:
         print("\nBye!")
 
