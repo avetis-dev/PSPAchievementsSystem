@@ -96,6 +96,8 @@ the PSP. **Stop** turns everything off.
 
 ### Windows
 
+New to this? [docs/WINDOWS.md](docs/WINDOWS.md) walks through every step.
+
 1. Put `xerabora.exe` into the `windows` folder of the zip. Run it once
    and sign in with your RetroAchievements login on its **SETTINGS** page
    (the app's **xeRAbora page** button opens it later).
