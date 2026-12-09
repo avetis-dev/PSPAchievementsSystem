@@ -34,7 +34,7 @@
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.0.0-rc2"
+#define VERSION_STR "1.0.0"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
