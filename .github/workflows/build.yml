@@ -42,8 +42,6 @@ jobs:
     name: Release package
     needs: [plugin, test]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -64,11 +62,3 @@ jobs:
           name: PSP-for-xeRAbora-${{ env.VERSION }}
           path: dist/PSP-for-xeRAbora-${{ env.VERSION }}.zip
           if-no-files-found: error
-      - name: Draft a GitHub release for a version tag
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          draft: true
-          name: PSP for xeRAbora ${{ github.ref_name }}
-          body_path: docs/releases/${{ github.ref_name }}.md
-          files: dist/PSP-for-xeRAbora-${{ env.VERSION }}.zip
