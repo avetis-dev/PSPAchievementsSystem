@@ -14,7 +14,8 @@ jobs:
   plugin:
     name: PSP plugin
     runs-on: ubuntu-latest
-    container: ghcr.io/pspdev/pspsdk:latest
+    # the full pspdev image: it carries the CFW headers (systemctrl.h) the plugin needs
+    container: ghcr.io/pspdev/pspdev:latest
     steps:
       - uses: actions/checkout@v4
       - name: Build pspforxerabora.prx

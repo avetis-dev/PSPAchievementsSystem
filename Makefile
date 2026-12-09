@@ -13,8 +13,11 @@ LIBDIR =
 LIBS = -lpsprtc -lpspsystemctrl_kernel -lpsploadcore_kernel_660 -lpspmodulemgr_kernel_660 -lpspsysmem_kernel_660 -lpspusb -lpspdisplay -lpspinit_kernel_660 -lpspsysclib_kernel_660 -lpspthreadman_kernel_660
 LDFLAGS = -nostartfiles
 
+# The PC test needs no PSP toolchain
+ifneq ($(MAKECMDGOALS),test)
 PSPSDK = $(shell psp-config --pspsdk-path)
 include $(PSPSDK)/lib/build.mak
+endif
 
 # PC test (needs a checkout of rcheevos in ../rcheevos)
 RCHEEVOS ?= ../rcheevos
