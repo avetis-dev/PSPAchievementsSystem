@@ -9,6 +9,60 @@ TITLE="PSP for xeRAbora"
 LOGS="$DIR/logs"
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
+# ---- texts in the Mac's language: English, Portuguese (Brazil), Spanish, Russian
+LANG_CODE="$(defaults read -g AppleLanguages 2>/dev/null | sed -n '2p' | tr -d ' ",' | cut -c1-2)"
+case "$LANG_CODE" in
+  pt)
+    T_TRANS_FIXED="O macOS abriu o programa a partir de uma pasta temporária (proteção de downloads). Removi essa marca da pasta %s. Feche esta janela e abra o programa de novo."
+    T_TRANS_MANUAL="O macOS abriu o programa a partir de uma pasta temporária (proteção de downloads). Abra o Terminal, digite xattr -cr (com um espaço no fim), arraste a pasta mac para a janela e pressione Enter. Depois abra o programa de novo."
+    T_NOT_IN_MAC="O programa precisa ficar na pasta mac, ao lado de ra_bridge.py."
+    T_FIRST_RUN="Primeira execução: preparando a conexão USB (1–2 minutos)..."
+    T_SETUP_FAILED="Não foi possível preparar a conexão USB. Se o macOS oferecer as Command Line Tools, instale-as e abra o programa de novo. Detalhes: pasta mac/logs, arquivo setup.log"
+    T_NO_CLIENT="O cliente xerabora-macos não foi encontrado. Coloque-o na pasta mac ou em Downloads e abra o programa de novo."
+    T_STARTED="Pronto. Conecte o PSP pelo cabo e inicie um jogo."
+    T_MAIN="PSP for xeRAbora está funcionando.\n\n1. Conecte o PSP pelo cabo USB.\n2. Inicie um jogo.\n\nOs avisos chegam como notificações: PSP conectado, jogo encontrado, conquista desbloqueada.\n\nPara desligar tudo, clique em «Parar»."
+    T_LOG="Registro"; T_TEST="Testar notificação"; T_STOP="Parar"
+    T_BRIDGE_DIED="A ponte parou inesperadamente. Detalhes: pasta mac/logs, arquivo bridge.log"
+    T_STOPPED="Parado." ;;
+  es)
+    T_TRANS_FIXED="macOS abrió el programa desde una carpeta temporal (protección de descargas). Quité esa marca de la carpeta %s. Cierra esta ventana y abre el programa otra vez."
+    T_TRANS_MANUAL="macOS abrió el programa desde una carpeta temporal (protección de descargas). Abre Terminal, escribe xattr -cr (con un espacio al final), arrastra la carpeta mac a la ventana y pulsa Enter. Luego abre el programa otra vez."
+    T_NOT_IN_MAC="El programa debe estar en la carpeta mac, junto a ra_bridge.py."
+    T_FIRST_RUN="Primer inicio: preparando la conexión USB (1–2 minutos)..."
+    T_SETUP_FAILED="No se pudo preparar la conexión USB. Si macOS ofrece las Command Line Tools, instálalas y abre el programa otra vez. Detalles: carpeta mac/logs, archivo setup.log"
+    T_NO_CLIENT="No se encontró el cliente xerabora-macos. Ponlo en la carpeta mac o en Descargas y abre el programa otra vez."
+    T_STARTED="Listo. Conecta la PSP con el cable e inicia un juego."
+    T_MAIN="PSP for xeRAbora está funcionando.\n\n1. Conecta la PSP con el cable USB.\n2. Inicia un juego.\n\nLos avisos llegan como notificaciones: PSP conectada, juego encontrado, logro desbloqueado.\n\nPara apagarlo todo, pulsa «Detener»."
+    T_LOG="Registro"; T_TEST="Probar notificación"; T_STOP="Detener"
+    T_BRIDGE_DIED="El puente se detuvo inesperadamente. Detalles: carpeta mac/logs, archivo bridge.log"
+    T_STOPPED="Detenido." ;;
+  ru)
+    T_TRANS_FIXED="macOS запустила программу из временной папки (защита скачанных программ). Я снял эту пометку с папки %s. Закрой это окно и запусти программу снова."
+    T_TRANS_MANUAL="macOS запустила программу из временной папки (защита скачанных программ). Открой Терминал, набери xattr -cr (с пробелом в конце), перетащи в окно папку mac и нажми Enter. Потом запусти программу снова."
+    T_NOT_IN_MAC="Программа должна лежать в папке mac, рядом с файлом ra_bridge.py."
+    T_FIRST_RUN="Первый запуск: готовлю USB-связь (1–2 минуты)..."
+    T_SETUP_FAILED="Не получилось подготовить USB-связь. Если macOS предложила установить Command Line Tools, установи их и запусти программу снова. Подробности: папка mac/logs, файл setup.log"
+    T_NO_CLIENT="Не найден клиент xerabora-macos. Положи его в папку mac или в Загрузки и запусти программу снова."
+    T_STARTED="Запущено. Подключи PSP кабелем и запусти игру."
+    T_MAIN="PSP for xeRAbora работает.\n\n1. Подключи PSP кабелем USB.\n2. Запусти игру.\n\nСобытия придут уведомлениями: PSP подключена, игра найдена, достижение открыто.\n\nЧтобы всё выключить, нажми «Остановить»."
+    T_LOG="Журнал"; T_TEST="Тест уведомления"; T_STOP="Остановить"
+    T_BRIDGE_DIED="Мост неожиданно остановился. Подробности: папка mac/logs, файл bridge.log"
+    T_STOPPED="Остановлено." ;;
+  *)
+    LANG_CODE="en"
+    T_TRANS_FIXED="macOS ran the app from a temporary folder (download protection). I removed that mark from the folder %s. Close this window and start the app again."
+    T_TRANS_MANUAL="macOS ran the app from a temporary folder (download protection). Open Terminal, type xattr -cr (with a space at the end), drag the mac folder into the window and press Enter. Then start the app again."
+    T_NOT_IN_MAC="The app must stay in the mac folder, next to ra_bridge.py."
+    T_FIRST_RUN="First start: preparing the USB link (1–2 minutes)..."
+    T_SETUP_FAILED="Could not prepare the USB link. If macOS offers the Command Line Tools, install them and start the app again. Details: folder mac/logs, file setup.log"
+    T_NO_CLIENT="The xerabora-macos client was not found. Put it into the mac folder or into Downloads and start the app again."
+    T_STARTED="Ready. Plug in the PSP and start a game."
+    T_MAIN="PSP for xeRAbora is running.\n\n1. Plug in the PSP with a USB cable.\n2. Start a game.\n\nEvents arrive as notifications: PSP connected, game found, achievement unlocked.\n\nTo turn everything off, press Stop."
+    T_LOG="Log"; T_TEST="Test notification"; T_STOP="Stop"
+    T_BRIDGE_DIED="The bridge stopped unexpectedly. Details: folder mac/logs, file bridge.log"
+    T_STOPPED="Stopped." ;;
+esac
+
 alert() {
   osascript -e "display dialog \"$1\" buttons {\"OK\"} default button \"OK\" with title \"$TITLE\" with icon caution" >/dev/null 2>&1
 }
@@ -26,14 +80,14 @@ if [ ! -f ra_bridge.py ]; then
     for c in "$HOME/Downloads"/PSP-for-xeRAbora*/mac "$HOME/Desktop"/PSP-for-xeRAbora*/mac "$HOME/Applications"/PSP-for-xeRAbora*/mac "$HOME/Downloads"/PSP-RA-Agent*/mac; do
       if [ -f "$c/ra_bridge.py" ]; then
         xattr -cr "$c" 2>/dev/null
-        alert "macOS запустила программу из временной папки (защита скачанных программ). Я снял эту пометку с папки $c. Закрой это окно и запусти программу снова."
+        alert "$(printf "$T_TRANS_FIXED" "$c")"
         exit 0
       fi
     done
-    alert "macOS запустила программу из временной папки (защита скачанных программ). Открой Терминал и выполни: xattr -cr (затем перетащи в окно Терминала папку mac и нажми Enter). Потом запусти программу снова."
+    alert "$T_TRANS_MANUAL"
     exit 1
   fi
-  alert "Программа должна лежать в папке mac, рядом с файлом ra_bridge.py."
+  alert "$T_NOT_IN_MAC"
   exit 1
 fi
 
@@ -43,9 +97,9 @@ pkill -f "ra_bridge.py" 2>/dev/null
 
 # first run: build the USB part (needs Xcode Command Line Tools)
 if [ ! -x ./usbhostfs_pc_bin ]; then
-  note "Первый запуск: готовлю USB-связь (1–2 минуты)..."
+  note "$T_FIRST_RUN"
   if ! bash setup_mac.sh > "$LOGS/setup.log" 2>&1; then
-    alert "Не получилось подготовить USB-связь. Если macOS предложила установить Command Line Tools: установи их и запусти программу снова. Подробности: папка mac/logs, файл setup.log"
+    alert "$T_SETUP_FAILED"
     exit 1
   fi
 fi
@@ -64,7 +118,7 @@ elif [ -n "$XB" ]; then
   (cd "$(dirname "$XB")" && nohup "$XB" > "$LOGS/xerabora.log" 2>&1 &)
   STARTED_XB=1
 else
-  alert "Не найден клиент xerabora-macos. Положи его в папку mac или в Загрузки и запусти программу снова."
+  alert "$T_NO_CLIENT"
   exit 1
 fi
 
@@ -72,7 +126,7 @@ fi
 ./usbhostfs_pc_bin "$DIR/host0" < /dev/null > "$LOGS/usbhostfs.log" 2>&1 &
 HF=$!
 sleep 1
-python3 -u ra_bridge.py --log --notify --test-file "$LOGS/.test" < /dev/null > "$LOGS/bridge.log" 2>&1 &
+python3 -u ra_bridge.py --log --notify --lang "$LANG_CODE" --test-file "$LOGS/.test" < /dev/null > "$LOGS/bridge.log" 2>&1 &
 BR=$!
 
 stop_all() {
@@ -81,23 +135,23 @@ stop_all() {
 }
 trap stop_all EXIT
 
-note "Запущено. Подключи PSP кабелем и запусти игру."
+note "$T_STARTED"
 
-MSG="PSP for xeRAbora работает.\n\n1. Подключи PSP кабелем USB.\n2. Запусти игру.\n\nСобытия придут уведомлениями: PSP подключена, игра найдена, достижение открыто.\n\nЧтобы всё выключить, нажми «Остановить»."
+MSG="$T_MAIN"
 while true; do
-  R=$(osascript -e "button returned of (display dialog \"$MSG\" buttons {\"Журнал\", \"Тест уведомления\", \"Остановить\"} with title \"$TITLE\")" 2>/dev/null)
+  R=$(osascript -e "button returned of (display dialog \"$MSG\" buttons {\"$T_LOG\", \"$T_TEST\", \"$T_STOP\"} with title \"$TITLE\")" 2>/dev/null)
   case "$R" in
-    "Журнал")            open -a Console "$LOGS/bridge.log" 2>/dev/null || open "$LOGS/bridge.log" ;;
-    "Тест уведомления")  touch "$LOGS/.test"; sleep 1 ;;
-    "Остановить"|"")     break ;;
+    "$T_LOG")            open -a Console "$LOGS/bridge.log" 2>/dev/null || open "$LOGS/bridge.log" ;;
+    "$T_TEST")           touch "$LOGS/.test"; sleep 1 ;;
+    "$T_STOP"|"")        break ;;
   esac
   # the bridge stopped by itself (error)? show why instead of a dead window
   if ! kill -0 $BR 2>/dev/null; then
-    alert "Мост неожиданно остановился. Подробности: папка mac/logs, файл bridge.log"
+    alert "$T_BRIDGE_DIED"
     break
   fi
 done
 
 stop_all
 trap - EXIT
-note "Остановлено."
+note "$T_STOPPED"

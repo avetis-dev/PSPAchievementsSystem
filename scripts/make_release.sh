@@ -17,7 +17,7 @@ cp "$ROOT/pspforxerabora.prx" "$OUT/PSP/SEPLUGINS/pspforxerabora/"
 cp "$ROOT/third_party/psplink/usbhostfs.prx" "$OUT/PSP/SEPLUGINS/pspforxerabora/"
 
 mkdir -p "$OUT/mac"
-( cd "$ROOT/mac" && cp -R "PSP for xeRAbora.app" ra_bridge.py setup_mac.sh \
+( cd "$ROOT/mac" && cp -R "PSP for xeRAbora.app" ra_bridge.py lang.py setup_mac.sh \
     usbhostfs usbhostfs_pc libusb-1.0.30.tar.bz2 "$OUT/mac/" )
 chmod +x "$OUT/mac/setup_mac.sh" "$OUT/mac/PSP for xeRAbora.app/Contents/MacOS/launcher"
 
