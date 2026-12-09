@@ -434,7 +434,11 @@ void notice_draw(void)
     int bar_w = TEXT_R - TEXT_X, filled = bar_w * s_frames_left / SHOW_FRAMES, x;
     uint32_t gold, track;
 
+#ifdef NOTICE_HOST
+    s_fb = top;                       /* PC preview (test/render_card.c) */
+#else
     s_fb = (void*)(((uint32_t)top & 0x1FFFFFFFu) | 0x40000000u); /* uncached: visible at once */
+#endif
     s_bw = bw;
     s_fmt = fmt;
     blit_card();

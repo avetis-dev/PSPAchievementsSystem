@@ -1,10 +1,18 @@
 <p align="center">
+  <img src="docs/banner.png" alt="PSP for xeRAbora" width="720">
+</p>
+
+<p align="center">
   <a href="https://github.com/avetis-dev/PSPAchievementsSystem/releases"><img src="https://img.shields.io/github/v/release/avetis-dev/PSPAchievementsSystem?label=release" alt="Latest release"></a>
   <a href="https://github.com/avetis-dev/PSPAchievementsSystem/actions/workflows/build.yml"><img src="https://github.com/avetis-dev/PSPAchievementsSystem/actions/workflows/build.yml/badge.svg" alt="Build"></a>
   <img src="https://img.shields.io/badge/runs%20on-PSP%20%C2%B7%20macOS-555" alt="Runs on PSP and macOS">
   <img src="https://img.shields.io/badge/mode-softcore-4c8f2f" alt="Softcore">
   <a href="https://github.com/hacan359/xerabora"><img src="https://img.shields.io/badge/built%20on-xeRAbora-8a2be2" alt="Built on xeRAbora"></a>
 </p>
+
+> **Something does not work?** Read [Before you report a problem](docs/TROUBLESHOOTING.md)
+> first: the two logs that make a report useful, and the fixes for the
+> common problems.
 
 # PSP for xeRAbora
 
@@ -14,6 +22,11 @@ on the PSP screen at each unlock. No emulator.
 
 No signal on the metro? Play anyway: the PSP records your run, and the
 achievements unlock the next time you plug it into your computer.
+
+<p align="center">
+  <img src="docs/unlock.png" alt="The unlock banner on the PSP screen" width="640">
+  <br><sub>The unlock banner, drawn by the plugin over the game (example text).</sub>
+</p>
 
 > [!IMPORTANT]
 > **Half of this is [xeRAbora](https://github.com/hacan359/xerabora) by
@@ -112,18 +125,8 @@ The bridge says so in its log right after the game starts.
 
 ## Something does not work?
 
-The app keeps its logs in `mac/logs`: `bridge.log` is the one to read
-first, and the PSP writes `ms0:/SEPLUGINS/pspforxerabora/log.txt`.
-Send both with your report.
-
-- **The app says it must be in the `mac` folder.** macOS ran it from a
-  quarantine copy. The app tries to fix this itself; start it again.
-- **The game is not found.** RetroAchievements does not know this
-  version of the game. Check the game's page on RetroAchievements for
-  the supported versions.
-- **No banner on the PSP.** Press **Test notification** in the app.
-  If the test banner shows, the link works and the game simply has not
-  unlocked anything yet.
+See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). Questions and ideas
+are welcome in the [issues](../../issues).
 
 ## How it works
 
