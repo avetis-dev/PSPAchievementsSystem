@@ -17,7 +17,9 @@ tar xjf "$ROOT/mac/$LIBUSB.tar.bz2" -C "$WORK"
   make -j4
   make install )
 
-LIBS="$(PKG_CONFIG_PATH="$WORK/deps/lib/pkgconfig" pkg-config --libs --static libusb-1.0)"
+# libusb and what it links against, read straight from its .pc file
+# (no pkg-config: on the GitHub runner another one shadows Cygwin's)
+LIBS="-lusb-1.0 $(sed -n 's/^Libs.private: *//p' "$WORK/deps/lib/pkgconfig/libusb-1.0.pc")"
 gcc -O2 -Wall -DPC_SIDE -DNO_UID_CHECK -D_FILE_OFFSET_BITS=64 \
     -I"$ROOT/mac/usbhostfs" -I"$ROOT/mac/usbhostfs_pc" -I"$WORK/deps/include/libusb-1.0" \
     "$ROOT/mac/usbhostfs_pc/main.c" -o "$OUT/usbhostfs_pc.exe" \
