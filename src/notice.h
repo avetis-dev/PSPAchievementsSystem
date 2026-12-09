@@ -1,0 +1,33 @@
+/*
+ * notice.h - "Achievement unlocked" card drawn over the game.
+ *
+ * Drawn into the frame buffer the PSP is showing, once per vblank, for about
+ * 4 seconds. Every pixel of the card is computed from the card's own colours
+ * (no blending with the game), so drawing twice into the same buffer looks
+ * the same as drawing once: no flicker with 30 fps games.
+ */
+#ifndef NOTICE_H
+#define NOTICE_H
+
+#include <stdint.h>
+
+/* Queue a card. title/desc: UTF-8 (shown as ASCII). id: achievement id, used
+ * to find its badge picture (see agent_badge()). */
+void notice_push(uint32_t id, uint32_t points, const char* title, const char* desc);
+
+/* An information card (no points): e.g. "offline: recording". */
+void notice_push_info(const char* label, const char* title, const char* desc);
+
+/* Call right after vblank, every frame. */
+void notice_draw(void);
+
+/* Supplied by the platform: 48x48 RGB888 badge for this achievement, or 0. */
+const uint8_t* notice_badge(uint32_t id);
+
+/* Supplied by the platform: memory for the pre-rendered card while it shows. */
+void* notice_alloc(uint32_t size);
+void  notice_free(void* p);
+
+#define NOTICE_BADGE_SIZE 48
+
+#endif /* NOTICE_H */

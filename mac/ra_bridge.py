@@ -1,0 +1,917 @@
+#!/usr/bin/env python3
+"""
+PSP for xeRAbora bridge: PSP over USB  <->  xeRAbora client over UDP.
+
+    PSP (pspforxerabora.prx) --USB--> usbhostfs_pc --TCP 127.0.0.1:10004--> this bridge
+    this bridge --UDP 127.0.0.1:18194--> xeRAbora client --> retroachievements.org
+
+The bridge speaks the xeRAbora wire protocol (protocol/PROTOCOL.md) for the PSP:
+  RAP1 discovery, RAQ1 identify (hash from the PSP), RAG1 watch-list chunks,
+  RA15 telemetry built from the PSP's SNAP frames, RAI1 once a second,
+  and forwards RAU1 unlock notices back to the PSP.
+"""
+import argparse
+import json
+import socket
+import urllib.request
+import struct
+import subprocess
+import sys
+import threading
+import time
+import queue
+
+USB_HOST, USB_PORT = "127.0.0.1", 10004
+
+# xeRAbora protocol constants (protocol/ra_watch.h, ra_snap.h)
+RA_WATCH_MAGIC = 0x4C574152  # "RAWL"
+RA_NODE_MAGIC = 0x324E4152   # "RAN2"
+RA_HASH_MAGIC = 0x31484152   # "RAH1"
+RA_SNAP_CHUNK_BYTES = 1472 - 191
+RA_SNAP_PARTS = 9
+RA_SNAP_MAX_BYTES = RA_SNAP_CHUNK_BYTES * RA_SNAP_PARTS
+
+WL_CHUNK = 1024  # watch list bytes per USB frame (PSP receive ring is 4 KB)
+CLIENT_PAGE = "http://127.0.0.1:18280/state"  # the xeRAbora client's page data (loopback only)
+
+
+import os
+BADGE_URL = os.environ.get("RA_BADGE_URL", "https://media.retroachievements.org/Badge/{}.png")
+BADGE_SIZE = 48
+
+
+LAST_STATE_ERROR = ""
+_NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # loopback: never via a system proxy
+
+
+def client_achievements():
+    """Achievement list from the xeRAbora client's own page data (no API key needed)."""
+    global LAST_STATE_ERROR
+    import re
+    global CLIENT_PAGE
+    try:
+        raw, err = None, None
+        # 18280 is the client's port; it takes the next one if a second copy already holds it
+        ports = [CLIENT_PAGE] + [f"http://127.0.0.1:{p}/state" for p in range(18280, 18286)
+                                 if f":{p}/" not in CLIENT_PAGE]
+        for url in ports:
+            try:
+                with _NO_PROXY.open(url, timeout=5) as r:
+                    raw = r.read().decode("utf-8", "replace")
+                if '"achievements"' in raw:
+                    CLIENT_PAGE = url
+                    break
+            except OSError as e:
+                err = e
+        if raw is None:
+            raise err or OSError("client page not reachable")
+        try:
+            state = json.loads(raw)
+        except ValueError:
+            # a C client under a comma-decimal locale writes 0,50 for 0.50; nan/inf are not JSON either
+            fixed = re.sub(r'(":-?\d+),(\d+)(?=[,}\]])', r"\1.\2", raw)
+            fixed = re.sub(r':\s*-?(nan|inf|NaN|Infinity)\b', ":null", fixed)
+            state = json.loads(fixed)
+        # the list sits inside "game" ({"game": {..., "achievements": [...]}}); collect
+        # every "achievements" list wherever it is, so subsets count too
+        achs, seen = [], set()
+
+        def walk(node):
+            if isinstance(node, dict):
+                for k, v in node.items():
+                    if k == "achievements" and isinstance(v, list):
+                        for a in v:
+                            if isinstance(a, dict) and "id" in a and a.get("id") not in seen:
+                                seen.add(a.get("id"))
+                                achs.append(a)
+                    walk(v)
+            elif isinstance(node, list):
+                for v in node:
+                    walk(v)
+        walk(state)
+        LAST_STATE_ERROR = "" if achs else "the client page lists no achievements (is the game loaded there?)"
+        return achs
+    except Exception as e:  # noqa: BLE001 - any failure: report it, never crash the bridge
+        LAST_STATE_ERROR = f"{type(e).__name__}: {e}"
+        return []
+
+
+ACH_CACHE = {}
+
+
+def refresh_cache():
+    achs = client_achievements()
+    if achs:
+        ACH_CACHE.clear()
+        for a in achs:
+            ACH_CACHE[a.get("id")] = a
+    return len(achs)
+
+
+def achievement_info(ach_id):
+    if ach_id not in ACH_CACHE:
+        refresh_cache()
+    info = ACH_CACHE.get(ach_id)
+    if info is None:
+        log(f"⚠️  Нет данных о достижении {ach_id} от клиента xeRAbora: {LAST_STATE_ERROR or 'нет в списке'}")
+        return {}
+    return info
+
+
+def parse_bmp(data):
+    """24/32-bit uncompressed BMP -> (w, h, RGB bytes top-down)."""
+    if data[:2] != b"BM":
+        raise ValueError("not a BMP")
+    off, = struct.unpack_from("<I", data, 10)
+    w, h = struct.unpack_from("<ii", data, 18)
+    bpp, = struct.unpack_from("<H", data, 28)
+    comp, = struct.unpack_from("<I", data, 30)
+    if bpp not in (24, 32) or comp not in (0, 3):
+        raise ValueError(f"BMP {bpp} bpp, compression {comp}")
+    top_down = h < 0
+    h = abs(h)
+    stride = ((w * bpp // 8) + 3) & ~3
+    out = bytearray()
+    for y in range(h):
+        row = off + (y if top_down else h - 1 - y) * stride
+        for x in range(w):
+            b, g, r = data[row + x * bpp // 8: row + x * bpp // 8 + 3]
+            out += bytes((r, g, b))
+    return w, h, bytes(out)
+
+
+def badge_pixels(badge_name):
+    """Downloads the badge and makes it 48x48 RGB888 (macOS: sips; else Pillow)."""
+    if not badge_name:
+        return None
+    import os, tempfile
+    try:
+        req = urllib.request.Request(BADGE_URL.format(badge_name), headers={"User-Agent": "PSP-for-xeRAbora-bridge/1.0"})
+        with urllib.request.urlopen(req, timeout=4) as r:
+            png = r.read()
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = os.path.join(d, "b.png"), os.path.join(d, "b.bmp")
+            open(src, "wb").write(png)
+            try:
+                subprocess.run(["sips", "-z", str(BADGE_SIZE), str(BADGE_SIZE), "-s", "format", "bmp", src, "--out", dst],
+                               check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                w, h, rgb = parse_bmp(open(dst, "rb").read())
+            except (OSError, subprocess.CalledProcessError):
+                from PIL import Image  # not on macOS by default; sips is used there
+                im = Image.open(src).convert("RGB").resize((BADGE_SIZE, BADGE_SIZE))
+                w, h, rgb = BADGE_SIZE, BADGE_SIZE, im.tobytes()
+        if (w, h) != (BADGE_SIZE, BADGE_SIZE):
+            return None
+        return rgb
+    except Exception:
+        return None
+
+
+LOG_MODE = False     # --log: plain lines for a log file (no \\r status line)
+NOTIFY = False       # --notify: macOS notifications for the important events
+TEST_FILE = None     # --test-file: when this file appears, show a test notice on the PSP
+
+
+def log(msg):
+    if LOG_MODE:
+        print(f"{time.strftime('%H:%M:%S')}  {msg}", flush=True)
+    else:
+        print(f"\r{time.strftime('%H:%M:%S')}  {msg}" + " " * 20, flush=True)
+
+
+def notify(title, text, sound=False):
+    """macOS notification (only with --notify)."""
+    if not NOTIFY:
+        return
+    def q(t):
+        return t.replace("\\", "\\\\").replace('"', '\\"')
+    script = f'display notification "{q(text)}" with title "{q(title)}"' + (' sound name "Glass"' if sound else "")
+    try:
+        subprocess.Popen(["osascript", "-e", script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def ding():
+    if NOTIFY:
+        return  # the notification plays the sound
+    try:
+        subprocess.Popen(["afplay", "/System/Library/Sounds/Glass.aiff"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------- USB side
+
+class UsbLink:
+    """Frames over the usbhostfs TCP channel: tag[4] + u32 length + payload."""
+
+    def __init__(self, host, port):
+        self.host, self.port = host, port
+        self.sock = None
+        self.frames = queue.Queue()
+        self.alive = False
+        self.lock = threading.Lock()  # several threads send: one frame at a time
+
+    def connect(self):
+        log(f"Подключаюсь к usbhostfs_pc ({self.host}:{self.port})...")
+        while True:
+            try:
+                self.sock = socket.create_connection((self.host, self.port), timeout=3)
+                self.sock.settimeout(None)
+                self.alive = True
+                threading.Thread(target=self._reader, daemon=True).start()
+                log("Подключено. Жду PSP: запусти игру с плагином.")
+                return
+            except OSError:
+                time.sleep(1)
+
+    def _reader(self):
+        buf = b""
+        while self.alive:
+            try:
+                chunk = self.sock.recv(65536)
+            except OSError:
+                break
+            if not chunk:
+                break
+            buf += chunk
+            while len(buf) >= 8:
+                tag = buf[:4]
+                (length,) = struct.unpack_from("<I", buf, 4)
+                if not tag.isalpha() or length > 1 << 20:
+                    buf = b""  # garbage, resync
+                    break
+                if len(buf) < 8 + length:
+                    break
+                self.frames.put((tag.decode(), buf[8:8 + length]))
+                buf = buf[8 + length:]
+        self.alive = False
+        self.frames.put(("DOWN", b""))
+
+    def send(self, tag, payload=b""):
+        try:
+            with self.lock:
+                self.sock.sendall(tag.encode() + struct.pack("<I", len(payload)) + payload)
+        except OSError:
+            self.alive = False
+
+
+# ---------------------------------------------------------------- client side
+
+class Client:
+    """UDP link to the xeRAbora client."""
+
+    def __init__(self, host, port):
+        self.addr = (host, port)
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.my_ip, self.my_port = self.sock.getsockname()
+        self.packets = queue.Queue()
+        threading.Thread(target=self._reader, daemon=True).start()
+
+    def _reader(self):
+        while True:
+            try:
+                data, _ = self.sock.recvfrom(65536)
+            except OSError:
+                continue
+            self.packets.put(data)
+
+    def send(self, data):
+        if isinstance(data, str):
+            data = data.encode()
+        try:
+            self.sock.sendto(data, self.addr)
+        except OSError:
+            pass
+
+    def wait(self, prefix, timeout):
+        """Next packet starting with prefix (others are handed to on_other)."""
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                pkt = self.packets.get(timeout=max(0.01, end - time.time()))
+            except queue.Empty:
+                return None
+            if pkt.startswith(prefix):
+                return pkt
+            self.on_other(pkt)
+        return None
+
+    def on_other(self, pkt):
+        pass
+
+
+def text_of(pkt):
+    return pkt.split(b"\0", 1)[0].decode("utf-8", "replace").strip()
+
+
+# ---------------------------------------------------------------- watch list
+
+def parse_watch_file(data):
+    magic, version, count, nbytes = struct.unpack_from("<4I", data, 0)
+    if magic != RA_WATCH_MAGIC:
+        raise ValueError("not a watch list")
+    at = 16
+    entries = list(struct.unpack_from(f"<{count}I", data, at))
+    at += 4 * count
+    nodes = []
+    if len(data) >= at + 8:
+        (m,) = struct.unpack_from("<I", data, at)
+        if m == RA_NODE_MAGIC:
+            (ncount,) = struct.unpack_from("<I", data, at + 4)
+            at += 8
+            for i in range(ncount):
+                nodes.append(struct.unpack_from("<3I", data, at))
+                at += 12
+    list_hash = None
+    if len(data) >= at + 36:
+        (m,) = struct.unpack_from("<I", data, at)
+        if m == RA_HASH_MAGIC:
+            list_hash = data[at + 4:at + 36].decode("ascii", "replace")
+    if sum(e >> 28 for e in entries) != nbytes:
+        raise ValueError("entry sizes do not add up")
+    return entries, nbytes, nodes, list_hash
+
+
+# ---------------------------------------------------------------- offline recordings
+
+REC_MAGIC = 0x31524152  # "RAR1"
+RECORDINGS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "host0", "recordings")
+REPLAY_SPEED = 10  # offline recordings play back 10x faster than real time
+REC_HEADER = 96
+
+
+def read_recording(path):
+    """Header, list blob and a generator of (vblank count, values) from a PSP .rec file.
+    A file cut in the middle of a record (power off) just ends there."""
+    data = open(path, "rb").read()
+    if len(data) < REC_HEADER or struct.unpack_from("<I", data, 0)[0] != REC_MAGIC:
+        raise ValueError("not a PSP RA recording")
+    version, = struct.unpack_from("<I", data, 4)
+    if version != 1:
+        raise ValueError(f"recording version {version} is not supported")
+    h = dict(
+        hash=data[8:44].split(b"\0")[0].decode("ascii", "replace"),
+        serial=data[44:60].split(b"\0")[0].decode("ascii", "replace"),
+    )
+    h["snap"], h["count"], h["bytes"], h["nodes"] = struct.unpack_from("<4I", data, 60)
+    y, = struct.unpack_from("<H", data, 76)
+    h["start"] = f"{y:04d}-{data[78]:02d}-{data[79]:02d} {data[80]:02d}:{data[81]:02d}:{data[82]:02d}"
+    blob_len = h["count"] * 4 + h["nodes"] * 12
+    blob = data[REC_HEADER:REC_HEADER + blob_len]
+    snap = h["snap"]
+
+    def frames():
+        at = REC_HEADER + blob_len
+        prev = None
+        vcount = 0
+        while at + 3 <= len(data):
+            kind = data[at]
+            vdelta, = struct.unpack_from("<H", data, at + 1)
+            if kind == 1:
+                if at + 3 + snap > len(data):
+                    return
+                prev = bytearray(data[at + 3:at + 3 + snap])
+                at += 3 + snap
+            elif kind == 2:
+                if prev is None or at + 5 > len(data):
+                    return
+                n, = struct.unpack_from("<H", data, at + 3)
+                if at + 5 + 3 * n > len(data):
+                    return
+                q = at + 5
+                for _ in range(n):
+                    off, = struct.unpack_from("<H", data, q)
+                    if off < snap:
+                        prev[off] = data[q + 2]
+                    q += 3
+                at = q
+            else:
+                return  # unknown record: stop safely
+            vcount += vdelta
+            yield vcount, bytes(prev)
+    return h, blob, frames
+
+
+# ---------------------------------------------------------------- bridge
+
+class Bridge:
+    def __init__(self, usb, client):
+        self.usb = usb
+        self.client = client
+        self.client.on_other = self.on_client_packet
+        self.game = None          # dict serial/hash/title from HELO
+        self.loaded_hash = None   # hash whose watch list the PSP has
+        self.count = 0
+        self.snap_bytes = 0
+        self.streaming = False
+        self.last_rai = 0
+        self.stats = dict(snaps=0, bytes=0, gaps=0, gaps_s=0, last_seq=None, read_us=0, skipped=0, unlocks=0)
+        self.wl_waiting = None    # pending WLAK/WLOK/WLER from the PSP
+        self.refused = set()      # hashes RetroAchievements does not know (no endless retries)
+        self.busy = False         # identifying / sending the list (a worker thread owns the client socket)
+        self.diag = None          # pointer check: entries, nodes, value offsets
+        self.diag_seen = {}       # node index -> first unreadable address it pointed to
+        self.diag_last = 0
+
+    # ---- packets from the client that are not part of a request/answer
+    def on_client_packet(self, pkt):
+        t = text_of(pkt)
+        if t.startswith("RAU1"):
+            parts = t.split()
+            ach_id = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+            points = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+            self.stats["unlocks"] += 1
+            ding()
+
+            def announce():  # HTTP calls: keep them off the main loop
+                info = achievement_info(ach_id)
+                log(f"🏆 ДОСТИЖЕНИЕ ОТКРЫТО! {info.get('title', '')} (id {ach_id}, {points} очков)")
+                notify("🏆 Достижение открыто!", f"{info.get('title', '')} (+{points})", sound=True)
+                self.notify_psp(ach_id, points, info)
+            threading.Thread(target=announce, daemon=True).start()
+        # RAO1/RAA1/RAC1 outside a request, RAR1 (reset), RAJ1 (gamepad): ignored
+
+    # ---- identify + fetch the watch list from the client
+    def identify(self):
+        g = self.game
+        self.client.send(f"RAP1 {self.client.my_ip} {self.client.my_port}")
+        if self.client.wait(b"RAO1", 2) is None:
+            log("❗ Клиент xeRAbora не отвечает на 127.0.0.1:18194. Он запущен? Жду...")
+            notify("PSP RA", "Клиент xeRAbora не отвечает. Он запущен?")
+            while self.client.wait(b"RAO1", 2) is None:
+                if not self.usb.alive:
+                    return None
+                self.client.send(f"RAP1 {self.client.my_ip} {self.client.my_port}")
+        log("Клиент xeRAbora на связи.")
+
+        log(f"Спрашиваю клиента про игру {g['serial']} (хеш {g['hash']})...")
+        said_wait = False
+        while self.usb.alive:
+            self.client.send(f"RAQ1 {g['hash']} {g['serial']} {self.client.my_ip} {self.client.my_port}")
+            pkt = self.client.wait(b"RAA1", 2)
+            if pkt is None:
+                continue
+            t = text_of(pkt).split(" ", 2)
+            if len(t) >= 2 and t[1] == "WAIT":
+                if not said_wait:
+                    log("Клиент спрашивает сервер RetroAchievements...")
+                    said_wait = True
+                time.sleep(1)
+                continue
+            if len(t) >= 2 and t[1] == "NO":
+                log(f"❌ RetroAchievements не знает эту игру: {t[2] if len(t) > 2 else ''}")
+                notify("PSP RA", f"{g['title']}: RetroAchievements не знает этот образ игры.")
+                self.refused.add(g["hash"])
+                return None
+            if len(t) >= 3 and t[1] == "OK":
+                f = t[2].split(" ")
+                total, chunks = int(f[0]), int(f[1])
+                if len(f) >= 6:
+                    log(f"✅ Игра найдена: {' '.join(f[5:])} — достижений: {f[2]}, уже открыто: {f[3]}.")
+                else:
+                    log("✅ Игра найдена.")
+                log(f"Список адресов от клиента: {total} байт.")
+                return self.fetch_list(total, chunks)
+        return None
+
+    def fetch_list(self, total, chunks):
+        g = self.game
+        data = bytearray(total)
+        for idx in range(chunks):
+            for attempt in range(10):
+                self.client.send(f"RAG1 {g['hash']} {idx} {self.client.my_ip} {self.client.my_port}")
+                pkt = self.client.wait(b"RAC1", 1)
+                if pkt is None:
+                    continue
+                # "RAC1 <idx> <len> " + raw bytes
+                sp1 = pkt.index(b" ", 5)
+                sp2 = pkt.index(b" ", sp1 + 1)
+                got_idx = int(pkt[5:sp1])
+                length = int(pkt[sp1 + 1:sp2])
+                if got_idx != idx:
+                    continue
+                data[idx * 896: idx * 896 + length] = pkt[sp2 + 1: sp2 + 1 + length]
+                break
+            else:
+                log("❌ Не удалось получить список адресов от клиента.")
+                return None
+        return bytes(data)
+
+    # ---- send the watch list to the PSP
+    def diag_setup(self, entries, nodes):
+        offs, off = [], 0
+        for e in entries:
+            offs.append(off)
+            off += e >> 28
+        self.diag = (entries, nodes, offs, off)
+        self.diag_seen = {}
+        self.diag_last = time.time()
+
+    def diag_check(self, values):
+        """Recomputes where every pointer chain points (same math as the plugin)
+        and remembers chains that lead outside the memory the plugin reads."""
+        if not self.diag:
+            return
+        entries, nodes, offs, direct = self.diag
+        if len(values) < direct + len(nodes) * 8:
+            return
+        node_v = []
+        ok = 0
+        for i, (w, offset, scale) in enumerate(nodes):
+            parent = w & 0xFFF
+            size = (w >> 13) & 7
+            shift = (w >> 16) & 31
+            width = (w >> 21) & 63
+            if (w >> 12) & 1:
+                base = node_v[parent] if parent < i else 0
+            else:
+                psize = entries[parent] >> 28
+                o = offs[parent]
+                base = int.from_bytes(values[o:o + min(psize, 4)], "little")
+            got_addr, got_v = struct.unpack_from("<2I", values, direct + i * 8)
+            node_v.append(got_v)
+            base >>= shift
+            if 0 < width < 32:
+                base &= (1 << width) - 1
+            addr = (base * scale + offset) & 0xFFFFFFFF
+            if got_addr:
+                ok += 1
+            if size in (1, 2, 4) and base != 0 and got_addr == 0 and i not in self.diag_seen:
+                self.diag_seen[i] = addr
+        self.diag_ok = (ok, len(nodes))
+        now = time.time()
+        if now - self.diag_last >= 10:
+            self.diag_last = now
+            new = {i: a for i, a in self.diag_seen.items() if a is not None}
+            if new:
+                def area(a):
+                    if a & 0x08000000:
+                        a = (a & 0x3FFFFFFF) - 0x08000000
+                    if a < 0x00400000:
+                        return "память ядра"
+                    if a < 0x00800000:
+                        return "доп. память игры 0x08400000-0x087FFFFF"
+                    if a < 0x02000000:
+                        return "основная память, но чтение не удалось"
+                    return "за концом памяти"
+                parts = [f"#{i} -> RA 0x{a:08X} ({area(a)})" for i, a in sorted(new.items())[:6]]
+                log(f"⚠️  Указатели ведут туда, где плагин читает нули: {len(new)} цепочек. "
+                    + "; ".join(parts))
+                for i in new:
+                    self.diag_seen[i] = None  # reported; keep it out of later lines
+
+    def send_list_to_psp(self, entries, nbytes, nodes):
+        self.diag_setup(entries, nodes)
+        blob = struct.pack(f"<{len(entries)}I", *entries)
+        for n in nodes:
+            blob += struct.pack("<3I", *n)
+        self.wl_waiting = queue.Queue()
+        self.usb.send("WLHD", struct.pack("<4I", len(entries), nbytes, len(nodes), len(blob)))
+        if not self.wait_psp("WLAK", 0):
+            return False
+        for off in range(0, len(blob), WL_CHUNK):
+            part = blob[off:off + WL_CHUNK]
+            self.usb.send("WLCH", struct.pack("<I", off) + part)
+            if not self.wait_psp("WLAK", off + len(part)):
+                return False
+        return self.wait_psp("WLOK", None)
+
+    def wait_psp(self, tag, value, timeout=5):
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                t, p = self.wl_waiting.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if t == "WLER":
+                log(f"❌ PSP не приняла список: {p.decode('ascii', 'replace')}")
+                return False
+            if t == tag and (value is None or struct.unpack_from("<I", p)[0] == value):
+                if t == "WLOK":
+                    c, b, n, s = struct.unpack_from("<4I", p)
+                    self.count, self.snap_bytes = c, s
+                    log(f"✅ PSP приняла список: {c} адресов, {n} указателей, {s} байт за кадр.")
+                return True
+        log(f"❌ PSP не ответила ({tag}).")
+        return False
+
+    # ---- snapshots -> RA15
+    def send_ra15(self, seq, read_us, skipped, values):
+        g = self.game
+        ident = (g["serial"][:15]).ljust(15, "~")
+        np_ = max(1, (len(values) + RA_SNAP_CHUNK_BYTES - 1) // RA_SNAP_CHUNK_BYTES)
+        if np_ > RA_SNAP_PARTS:
+            return
+        for pt in range(np_):
+            part = values[pt * RA_SNAP_CHUNK_BYTES:(pt + 1) * RA_SNAP_CHUNK_BYTES]
+            head = (f"RA15 sq={seq % 1000000:06d} us={min(read_us, 99999):05d} ds={min(skipped, 999999):06d}"
+                    f" n={self.count:04d} vb={len(part):04d} pt={pt} np={np_} id={ident} ")
+            self.client.send(head.encode("ascii") + part)
+
+    def on_snap(self, p):
+        seq, read_us, skipped, nbytes = struct.unpack_from("<4I", p)
+        values = p[16:16 + nbytes]
+        st = self.stats
+        if st["last_seq"] is not None and seq > st["last_seq"] + 1:
+            st["gaps"] += seq - st["last_seq"] - 1
+            st["gaps_s"] += seq - st["last_seq"] - 1
+        st["last_seq"] = seq
+        st["snaps"] += 1
+        st["bytes"] += len(p)
+        st["read_us"] = read_us
+        st["skipped"] = skipped
+        self.send_ra15(seq, read_us, skipped, values)
+        try:
+            self.diag_check(values)
+        except Exception as e:  # a diagnostic must never stop the stream
+            log(f"(проверка указателей: {e})")
+            self.diag = None
+        now = time.time()
+        if now - self.last_rai >= 1:
+            self.last_rai = now
+            self.client.send(f"RAI1 {self.game['serial']} {self.game['hash']}")
+
+    def notify_psp(self, ach_id, points, info):
+        """Badge first (if it can be fetched), then the notice itself."""
+        rgb = badge_pixels(info.get("badge"))
+        if rgb is not None:
+            self.usb.send("BDGH", struct.pack("<I", ach_id))
+            for off in range(0, len(rgb), 1024):
+                self.usb.send("BDGD", struct.pack("<I", off) + rgb[off:off + 1024])
+                time.sleep(0.04)  # the PSP takes up to 4 KB at a time
+        text = (info.get("title") or "").encode("utf-8")[:90] + b"\0" + (info.get("description") or "").encode("utf-8")[:100]
+        self.usb.send("UNLK", struct.pack("<II", ach_id, points) + text)
+
+    def test_notice(self):
+        if not (self.usb.alive and self.streaming):
+            log("Тест уведомления работает, когда память игры уже идёт.")
+            return
+
+        def run():
+            refresh_cache()
+            achs = list(ACH_CACHE.values())
+            info = dict(achs[0]) if achs else {}
+            if info:
+                info["title"] = "[TEST] " + (info.get("title") or "Notice test")
+            else:
+                info["title"] = "[TEST] no data from xeRAbora"
+                info["description"] = LAST_STATE_ERROR[:90] or "client page not reachable"
+                log(f"⚠️  Тест: нет данных от клиента xeRAbora: {LAST_STATE_ERROR}")
+            if not info.get("description"):
+                info["description"] = "If you can read this, notices work!"
+            self.notify_psp(info.get("id", 0), info.get("points", 0), info)
+            log("Отправил тестовое уведомление на PSP" + (" (с иконкой)." if info.get("badge") else "."))
+        threading.Thread(target=run, daemon=True).start()
+
+    # ---- main loop
+    def run(self):
+        global CURRENT
+        CURRENT = self
+        last_status = time.time()
+        while self.usb.alive:
+            try:
+                tag, p = self.usb.frames.get(timeout=0.2)
+            except queue.Empty:
+                tag = None
+            # client packets that arrive while streaming (unlock notices);
+            # while busy the worker thread reads them itself
+            while not self.busy and not self.client.packets.empty():
+                self.on_client_packet(self.client.packets.get())
+
+            if tag == "DOWN":
+                break
+            if tag == "HELO" and p:
+                lines = p.decode("utf-8", "replace").split("\n")
+                if len(lines) >= 3:
+                    game = dict(agent=lines[0], serial=lines[1], hash=lines[2],
+                                title=lines[3] if len(lines) > 3 else "")
+                    if self.busy:
+                        continue  # identifying or replaying offline recordings: the PSP repeats HELO
+                    if self.streaming and game["hash"] == (self.game or {}).get("hash"):
+                        continue
+                    if game["hash"] in self.refused:
+                        continue
+                    self.game = game
+                    self.streaming = False
+                    log(f"[PSP] {game['agent']}: {game['title']} ({game['serial']}), хеш {game['hash']}")
+                    notify("PSP RA", f"PSP подключена: {game['title']}")
+                    self.start_game()
+            elif tag == "SNAP":
+                if self.streaming:
+                    self.on_snap(p)
+                elif not self.busy:
+                    self.usb.send("STOP")  # PSP streams a list we did not give it: start over
+            elif tag in ("WLAK", "WLOK", "WLER") and self.wl_waiting is not None:
+                self.wl_waiting.put((tag, p))
+
+            if TEST_FILE and os.path.exists(TEST_FILE):
+                try:
+                    os.remove(TEST_FILE)
+                except OSError:
+                    pass
+                self.test_notice()
+            if time.time() - last_status >= (30 if LOG_MODE else 1) and self.streaming:
+                st = self.stats
+                total = st["snaps"] + st["gaps_s"]
+                miss = 100 * st["gaps_s"] // total if total else 0
+                line = (f"{st['snaps']:3d} кадров/с | пропущено: {miss:2d}% | {st['bytes'] / 1024:5.1f} КБ/с | "
+                        f"чтение памяти: {st['read_us']} мкс | достижений: {st['unlocks']}")
+                if LOG_MODE:
+                    st["snaps"] = st["snaps"] // 30
+                    line = f"{time.strftime('%H:%M:%S')}  {st['snaps']:3d} кадров/с (среднее) | пропущено: {miss:2d}% | достижений: {st['unlocks']}"
+                    ok = getattr(self, "diag_ok", None)
+                    if ok and ok[1]:
+                        line += f" | указатели читаются: {ok[0]}/{ok[1]}"
+                    print(line, flush=True)
+                    threading.Thread(target=self.log_ach_states, daemon=True).start()
+                else:
+                    print(f"\r  {line} | t+Enter = тест уведомления   ", end="", flush=True)
+                st["snaps"] = st["bytes"] = st["gaps_s"] = 0
+                last_status = time.time()
+        log("PSP отключилась.")
+
+    def log_ach_states(self):
+        """One line on what the client thinks of the set: active / disabled / progress."""
+        try:
+            achs = client_achievements()
+            if not achs:
+                return
+            names = {0: "ждут", 1: "активны", 2: "открыты", 3: "отключены"}
+            counts = {}
+            for a in achs:
+                counts[a.get("state")] = counts.get(a.get("state"), 0) + 1
+            parts = [f"{names.get(k, k)}: {v}" for k, v in sorted(counts.items(), key=lambda x: str(x[0]))]
+            prog = [f"{a.get('title')} ({a.get('measured')})" for a in achs if a.get("measured")][:4]
+            log("   Клиент о достижениях: " + ", ".join(parts) + (" | прогресс: " + "; ".join(prog) if prog else ""))
+        except Exception as e:  # noqa: BLE001
+            log(f"   (состояние достижений недоступно: {e})")
+
+    # ---- offline recordings: replay them into the client before the live game
+    def replay_pending(self):
+        folder = RECORDINGS_DIR
+        if not folder or not os.path.isdir(folder):
+            return
+        files = sorted(f for f in os.listdir(folder) if f.endswith(".rec"))
+        if not files:
+            return
+        live_game = self.game
+        log(f"📼 Офлайн-записей с PSP: {len(files)}. Синхронизирую их до начала игры...")
+        notify("PSP RA", f"Синхронизирую офлайн-игру: записей {len(files)}...")
+        try:
+            for name in files:
+                self.replay_one(os.path.join(folder, name))
+        finally:
+            self.game = live_game
+
+    def _move(self, path, sub):
+        d = os.path.join(os.path.dirname(path), sub)
+        os.makedirs(d, exist_ok=True)
+        try:
+            os.replace(path, os.path.join(d, os.path.basename(path)))
+        except OSError:
+            pass
+
+    def replay_one(self, path):
+        name = os.path.basename(path)
+        try:
+            h, blob, frames = read_recording(path)
+        except (OSError, ValueError, struct.error) as e:
+            log(f"❌ {name}: не читается ({e}). Перемещаю в recordings/failed.")
+            self._move(path, "failed")
+            return
+        self.game = dict(agent="recording", serial=h["serial"], hash=h["hash"], title=h["serial"])
+        log(f"📼 {name}: игра {h['serial']}, начало {h['start']}.")
+        data = self.identify()
+        if data is None:
+            log(f"❌ {name}: клиент не смог открыть игру. Запись остаётся, попробую в следующий раз.")
+            return
+        try:
+            entries, nbytes, nodes, _ = parse_watch_file(data)
+        except (ValueError, struct.error) as e:
+            log(f"❌ {name}: список адресов от клиента повреждён ({e}).")
+            return
+        now_blob = struct.pack(f"<{len(entries)}I", *entries) + b"".join(struct.pack("<3I", *n) for n in nodes)
+        if now_blob != blob:
+            log(f"❌ {name}: набор достижений изменился после записи (другие адреса). "
+                f"Запись нельзя проиграть, перемещаю в recordings/mismatch.")
+            self._move(path, "mismatch")
+            return
+        self.count = h["count"]
+        refresh_cache()
+        unlocks_before = self.stats["unlocks"]
+        total = sum(1 for _ in frames())
+        log(f"▶️  Проигрываю {total} кадров (~{total / 60 / 60:.1f} мин игры) со скоростью ×{REPLAY_SPEED}...")
+        sent, t0, last_rai = 0, time.time(), 0
+        per_batch = 20
+        for vc, vals in frames():
+            self.send_ra15(vc, 0, 0, vals)
+            sent += 1
+            if sent % per_batch == 0:
+                # pace to 60 * REPLAY_SPEED frames per second; let unlock notices through
+                target = t0 + sent / (60.0 * REPLAY_SPEED)
+                delay = target - time.time()
+                if delay > 0:
+                    time.sleep(delay)
+                while not self.client.packets.empty():
+                    self.on_client_packet(self.client.packets.get())
+                if time.time() - last_rai >= 1:
+                    last_rai = time.time()
+                    self.client.send(f"RAI1 {h['serial']} {h['hash']}")
+            if sent % max(1, total // 10) == 0:
+                log(f"   ... {100 * sent // max(1, total)}%")
+        time.sleep(2)  # the client submits the last unlocks
+        while not self.client.packets.empty():
+            self.on_client_packet(self.client.packets.get())
+        got = self.stats["unlocks"] - unlocks_before
+        log(f"✅ {name}: готово за {time.time() - t0:.0f} с. Достижений из офлайн-игры: {got}.")
+        notify("PSP RA", f"Офлайн-игра синхронизирована: достижений {got}.", sound=got > 0)
+        self._move(path, "done")
+
+    def start_game(self):
+        # identification and list transfer run in a thread so USB frames keep flowing
+        def work():
+            try:
+                job()
+            finally:
+                self.busy = False
+
+        def job():
+            self.replay_pending()
+            data = self.identify()
+            if data is None:
+                return
+            try:
+                entries, nbytes, nodes, list_hash = parse_watch_file(data)
+            except (ValueError, struct.error) as e:
+                log(f"❌ Список адресов повреждён: {e}")
+                return
+            outside = [e for e in entries if not (0x00800000 <= (e & 0x0FFFFFFF) < 0x02000000)]
+            zero = [e for e in outside if (e & 0x0FFFFFFF) == 0]
+            outside = [e for e in outside if (e & 0x0FFFFFFF) != 0]
+            if zero:
+                log("Адрес 0 в наборе: обычно это заглушка в условиях (на PSP там память ядра), читается как 0.")
+            if outside:
+                log(f"⚠️  {len(outside)} из {len(entries)} адресов вне основной памяти PSP "
+                    f"(например RA 0x{outside[0] & 0x0FFFFFFF:08X}). Плагин читает там нули: "
+                    f"достижения, которые на них опираются, могут не открыться.")
+                notify("PSP RA", f"Внимание: {len(outside)} адресов вне основной памяти, часть достижений может не работать.")
+            elif not zero:
+                log("Все адреса в основной памяти PSP: набор должен работать полностью.")
+            log(f"Отправляю список на PSP: {len(entries)} адресов, {len(nodes)} указателей...")
+            if self.send_list_to_psp(entries, nbytes, nodes):
+                self.loaded_hash = self.game["hash"]
+                self.streaming = True
+                log("▶️  Память игры идёт в xeRAbora. Играй! Достижения появятся здесь.")
+                n = refresh_cache()
+                if n:
+                    log(f"Названия и иконки: {n} достижений получено от клиента xeRAbora.")
+                else:
+                    log(f"⚠️  Не удалось получить названия достижений от клиента: {LAST_STATE_ERROR}")
+                notify("PSP RA", f"{self.game['title']}: достижения работают. Играй!")
+        self.busy = True
+        threading.Thread(target=work, daemon=True).start()
+
+
+CURRENT = None
+
+
+def keyboard():
+    for line in sys.stdin:
+        if line.strip().lower() == "t" and CURRENT is not None:
+            CURRENT.test_notice()
+
+
+def main():
+    threading.Thread(target=keyboard, daemon=True).start()
+    ap = argparse.ArgumentParser(description="PSP for xeRAbora: bridge between the PSP and the xeRAbora client")
+    ap.add_argument("--client", default="127.0.0.1:18194", help="xeRAbora client address")
+    ap.add_argument("--usb", default=f"{USB_HOST}:{USB_PORT}", help="usbhostfs_pc channel 4")
+    ap.add_argument("--log", action="store_true", help="plain log lines (for a log file)")
+    ap.add_argument("--notify", action="store_true", help="macOS notifications")
+    ap.add_argument("--test-file", help="show a test notice on the PSP when this file appears")
+    ap.add_argument("--recordings", help="folder the PSP copies offline recordings to (host0:/recordings)")
+    ap.add_argument("--replay-speed", type=int, default=10, help="offline replay speed (x real time)")
+    a = ap.parse_args()
+    global LOG_MODE, NOTIFY, TEST_FILE, RECORDINGS_DIR, REPLAY_SPEED
+    LOG_MODE, NOTIFY, TEST_FILE = a.log, a.notify, a.test_file
+    if a.recordings:
+        RECORDINGS_DIR = a.recordings
+    REPLAY_SPEED = max(1, a.replay_speed)
+    ch, cp = a.client.split(":")
+    uh, up = a.usb.split(":")
+    try:
+        while True:
+            usb = UsbLink(uh, int(up))
+            usb.connect()
+            Bridge(usb, Client(ch, int(cp))).run()
+            time.sleep(1)
+    except KeyboardInterrupt:
+        print("\nПока!")
+
+
+if __name__ == "__main__":
+    main()

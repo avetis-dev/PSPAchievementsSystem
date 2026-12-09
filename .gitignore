@@ -1,63 +1,22 @@
-# macOS / Windows metadata
-.DS_Store
-._*
-Thumbs.db
-desktop.ini
-
-# Editors and IDEs
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-
-# PSP build artifacts
+# plugin build output
 *.o
-*.a
 *.elf
 *.prx
-*.sfo
-*.pbp
-*.map
-exports.c
+!third_party/psplink/usbhostfs.prx
+*.SFO
+PARAM.SFO
+test_hash
+test/*.bin
 
-# Generated output
-plugin/build/
+# release packages
 dist/
-release/
-releases/
-cmake-build-*/
-.patch-backups/
 
-# Python
+# Mac: built on the user's machine
+mac/deps/
+mac/build-libusb/
+mac/usbhostfs_pc_bin
+mac/logs/
+mac/host0/
+mac/xerabora-macos
 __pycache__/
-*.py[cod]
-.venv/
-venv/
-
-# Runtime data
-*.log
-*.dmp
-*.dump
-*.dat
-*.bak
-*.tmp
-profiles/
-logs/
-
-# Captured or generated achievement data
-*.jsonl
-*.raw.json
-*.pach
-*.pbad
-*.pach.report.json
-*.game.json
-tools/ra_import/captures/
-tools/ra_import/badge_cache/
-
-# Credentials and local configuration
-.env
-.env.*
-!.env.example
-*.pem
-*.key
+.DS_Store

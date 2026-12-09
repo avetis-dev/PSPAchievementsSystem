@@ -1,0 +1,31 @@
+Bridge log from a real PSP-3000 (ARK-5), Silent Hill: Origins, 9 Dec 2026
+(the "no data from /state" warnings were a bridge bug, fixed since: the list is in game.achievements)
+
+04:17:55  Подключаюсь к usbhostfs_pc (127.0.0.1:10004)...
+04:17:55  Подключено. Жду PSP: запусти игру с плагином.
+04:18:22  [PSP] RA-Agent 0.4.2: Silent Hill Origins (ULUS10285), хеш e7184e15be52c236f74915f69418e1d9
+04:18:22  Клиент xeRAbora на связи.
+04:18:22  Спрашиваю клиента про игру ULUS10285 (хеш e7184e15be52c236f74915f69418e1d9)...
+04:18:22  Клиент спрашивает сервер RetroAchievements...
+04:18:23  ✅ Игра найдена: Silent Hill: Origins — достижений: 66, уже открыто: 1.
+04:18:23  Список адресов от клиента: 480 байт.
+04:18:23  ⚠️  1 из 84 адресов вне основной памяти PSP (например RA 0x00000000). Плагин читает там нули: достижения, которые на них опираются, могут не открыться.
+04:18:23  Отправляю список на PSP: 84 адресов, 7 указателей...
+04:18:24  ✅ PSP приняла список: 84 адресов, 7 указателей, 224 байт за кадр.
+04:18:24  ▶️  Память игры идёт в xeRAbora. Играй! Достижения появятся здесь.
+04:18:24  ⚠️  Не удалось получить названия достижений от клиента: the client page lists no achievements
+04:18:25    3 кадров/с (среднее) | пропущено:  0% | достижений: 0
+04:18:55   59 кадров/с (среднее) | пропущено:  0% | достижений: 0
+04:19:25   59 кадров/с (среднее) | пропущено:  0% | достижений: 0
+04:19:51  🏆 ДОСТИЖЕНИЕ ОТКРЫТО!  (id 306765, 3 очков)
+04:19:55   59 кадров/с (среднее) | пропущено:  0% | достижений: 1
+04:20:25   59 кадров/с (среднее) | пропущено:  0% | достижений: 1
+
+PSP plugin log (ms0:/SEPLUGINS/ra_agent_log.txt), LittleBigPlanet, 0.3.3 diagnostic build,
+showing the kernel-RAM read that powered the console off (fixed in 0.3.4):
+
+frame 0: vblank 387, reading memory
+  read RA 0x00BE8450 (1 bytes) = PSP 0x08BE8450 ... ok
+  ...
+  read RA 0x00C1C52C (4 bytes) = PSP 0x08C1C52C ... ok
+  read RA 0x00000350 (4 bytes) = PSP 0x08000350 ...      <- null pointer + 0x350, console off

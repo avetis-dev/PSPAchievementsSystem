@@ -1,0 +1,103 @@
+#!/bin/bash
+# PSP for xeRAbora: starts the xeRAbora client, the USB link and the
+# bridge with one double-click, and stops them all with one button.
+# The app lives in the "mac" folder, next to ra_bridge.py and setup_mac.sh.
+
+APP="$(cd "$(dirname "$0")/../.." && pwd)"
+DIR="$(dirname "$APP")"
+TITLE="PSP for xeRAbora"
+LOGS="$DIR/logs"
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+
+alert() {
+  osascript -e "display dialog \"$1\" buttons {\"OK\"} default button \"OK\" with title \"$TITLE\" with icon caution" >/dev/null 2>&1
+}
+note() {
+  osascript -e "display notification \"$1\" with title \"$TITLE\"" >/dev/null 2>&1
+}
+
+cd "$DIR" || exit 1
+mkdir -p "$LOGS" host0
+
+if [ ! -f ra_bridge.py ]; then
+  # macOS runs a downloaded, not-yet-trusted app from a hidden copy (App
+  # Translocation), so the files next to it are not visible from here.
+  if echo "$APP" | grep -q "AppTranslocation"; then
+    for c in "$HOME/Downloads"/PSP-for-xeRAbora*/mac "$HOME/Desktop"/PSP-for-xeRAbora*/mac "$HOME/Applications"/PSP-for-xeRAbora*/mac "$HOME/Downloads"/PSP-RA-Agent*/mac; do
+      if [ -f "$c/ra_bridge.py" ]; then
+        xattr -cr "$c" 2>/dev/null
+        alert "macOS запустила программу из временной папки (защита скачанных программ). Я снял эту пометку с папки $c. Закрой это окно и запусти программу снова."
+        exit 0
+      fi
+    done
+    alert "macOS запустила программу из временной папки (защита скачанных программ). Открой Терминал и выполни: xattr -cr (затем перетащи в окно Терминала папку mac и нажми Enter). Потом запусти программу снова."
+    exit 1
+  fi
+  alert "Программа должна лежать в папке mac, рядом с файлом ra_bridge.py."
+  exit 1
+fi
+
+# leftovers of a previous run
+pkill -f "usbhostfs_pc_bin" 2>/dev/null
+pkill -f "ra_bridge.py" 2>/dev/null
+
+# first run: build the USB part (needs Xcode Command Line Tools)
+if [ ! -x ./usbhostfs_pc_bin ]; then
+  note "Первый запуск: готовлю USB-связь (1–2 минуты)..."
+  if ! bash setup_mac.sh > "$LOGS/setup.log" 2>&1; then
+    alert "Не получилось подготовить USB-связь. Если macOS предложила установить Command Line Tools: установи их и запусти программу снова. Подробности: папка mac/logs, файл setup.log"
+    exit 1
+  fi
+fi
+
+# the xeRAbora client: start it unless it already runs
+XB=""
+for c in "$DIR/xerabora-macos" "$DIR/../xerabora-macos" "$HOME/Downloads/xerabora-macos" "$HOME/Applications/xerabora-macos" "/Applications/xerabora-macos"; do
+  if [ -f "$c" ]; then XB="$c"; break; fi
+done
+STARTED_XB=0
+if pgrep -f "xerabora-macos" >/dev/null 2>&1; then
+  :
+elif [ -n "$XB" ]; then
+  chmod +x "$XB" 2>/dev/null
+  xattr -d com.apple.quarantine "$XB" 2>/dev/null
+  (cd "$(dirname "$XB")" && nohup "$XB" > "$LOGS/xerabora.log" 2>&1 &)
+  STARTED_XB=1
+else
+  alert "Не найден клиент xerabora-macos. Положи его в папку mac или в Загрузки и запусти программу снова."
+  exit 1
+fi
+
+# USB link and bridge
+./usbhostfs_pc_bin "$DIR/host0" < /dev/null > "$LOGS/usbhostfs.log" 2>&1 &
+HF=$!
+sleep 1
+python3 -u ra_bridge.py --log --notify --test-file "$LOGS/.test" < /dev/null > "$LOGS/bridge.log" 2>&1 &
+BR=$!
+
+stop_all() {
+  kill $BR $HF 2>/dev/null
+  if [ "$STARTED_XB" = 1 ]; then pkill -f "xerabora-macos" 2>/dev/null; fi
+}
+trap stop_all EXIT
+
+note "Запущено. Подключи PSP кабелем и запусти игру."
+
+MSG="PSP for xeRAbora работает.\n\n1. Подключи PSP кабелем USB.\n2. Запусти игру.\n\nСобытия придут уведомлениями: PSP подключена, игра найдена, достижение открыто.\n\nЧтобы всё выключить, нажми «Остановить»."
+while true; do
+  R=$(osascript -e "button returned of (display dialog \"$MSG\" buttons {\"Журнал\", \"Тест уведомления\", \"Остановить\"} with title \"$TITLE\")" 2>/dev/null)
+  case "$R" in
+    "Журнал")            open -a Console "$LOGS/bridge.log" 2>/dev/null || open "$LOGS/bridge.log" ;;
+    "Тест уведомления")  touch "$LOGS/.test"; sleep 1 ;;
+    "Остановить"|"")     break ;;
+  esac
+  # the bridge stopped by itself (error)? show why instead of a dead window
+  if ! kill -0 $BR 2>/dev/null; then
+    alert "Мост неожиданно остановился. Подробности: папка mac/logs, файл bridge.log"
+    break
+  fi
+done
+
+stop_all
+trap - EXIT
+note "Остановлено."

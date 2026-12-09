@@ -1,0 +1,680 @@
+/*
+ * PSP for xeRAbora: RetroAchievements on a real PSP through the xeRAbora client
+ *
+ * GAME plugin for custom firmware (ARK-4/5, PRO, ME).
+ *  1. computes the RetroAchievements hash of the running game
+ *  2. opens a USB channel to the Mac (usbhostfs.prx, channel 4)
+ *  3. sends HELO (serial + hash); the Mac bridge asks the xeRAbora client
+ *     for the watch list and sends it back
+ *  4. every vblank: reads the watched addresses and sends a SNAP frame;
+ *     the bridge turns it into xeRAbora RA15 telemetry
+ *
+ *  5. offline: with no Mac for 5 s and a watch list cached from an earlier
+ *     session, records the snapshots to ms0:/SEPLUGINS/pspforxerabora/rec/; at the
+ *     next connection the files are copied to the Mac (host0:/recordings/)
+ *     and the bridge replays them into the xeRAbora client
+ *
+ * Log: ms0:/SEPLUGINS/pspforxerabora/log.txt
+ */
+#include <pspsdk.h>
+#include <pspkernel.h>
+#include <pspinit.h>
+#include <pspiofilemgr.h>
+#include <pspdisplay.h>
+#include <pspsysmem_kernel.h>
+#include <psprtc.h>
+#include <string.h>
+#include <stdio.h>
+
+#include "ra_hash.h"
+#include "usb_link.h"
+#include "agent.h"
+#include "notice.h"
+#include "record.h"
+
+PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
+
+#define VERSION_STR "1.0.0-rc1"
+
+#define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
+#define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
+
+#define PRIO_STREAM 0x18  /* while streaming: wake right at vblank (mostly asleep) */
+#define PRIO_NORMAL 0x40  /* otherwise: below the game */
+
+static char s_log[2048];
+static int  s_log_len;
+static char s_title[128], s_serial[32], s_version[16], s_hash[33];
+static char s_line[256];
+static uint8_t s_rx[1024];
+/* Readable memory, in RA addresses (RA 0 = PSP 0x08000000): user RAM only,
+ * [0x00800000, 0x02000000) = PSP 0x08800000..0x09FFFFFF.
+ * Kernel RAM (RA below 0x00800000) must NOT be read through 0x08xxxxxx: on
+ * real hardware that powers the console off (found with 0.3.3: a null
+ * pointer + 0x350 -> PSP 0x08000350). PPSSPP returns zeros there, and so do
+ * we: the read counts as "outside memory" and the client answers zeros. */
+#define USER_RAM_START 0x00800000u
+static const uint32_t s_mem_end = 0x02000000u;
+static uint32_t s_rejected;
+static uint8_t s_tx[4096] __attribute__((aligned(64))); /* header + payload in one USB write */
+
+/* ---------------- log file ---------------- */
+
+static void log_str(const char* s)
+{
+  while (*s && s_log_len < (int)sizeof(s_log) - 1)
+    s_log[s_log_len++] = *s++;
+  s_log[s_log_len] = '\0';
+}
+
+static void log_line(const char* key, const char* value)
+{
+  log_str(key);
+  log_str(value);
+  log_str("\r\n");
+}
+
+static void log_flush(void)
+{
+  static const char* paths[] = { "ms0:/SEPLUGINS/pspforxerabora/log.txt", "ef0:/SEPLUGINS/pspforxerabora/log.txt" };
+  int i;
+  for (i = 0; i < 2; i++) {
+    SceUID fd = sceIoOpen(paths[i], PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
+    if (fd >= 0) {
+      sceIoWrite(fd, s_log, s_log_len);
+      sceIoClose(fd);
+      break;
+    }
+  }
+  s_log_len = 0;
+  s_log[0] = '\0';
+}
+
+/* ---------------- platform hooks for agent.c ---------------- */
+
+int agent_mem_read(uint32_t ra_addr, uint8_t* dst, uint32_t n)
+{
+  const volatile uint8_t* src;
+  uint32_t i;
+
+  /* Pointer chains in PSP sets often add an offset to a raw game pointer
+   * (0x08xxxxxx / 0x09xxxxxx) without masking it: emulators read such an
+   * address as a PSP address. Do the same: an address with bit 27 set is
+   * already a PSP address (cached, uncached 0x48.. or kernel 0x88.. mirror). */
+  if (ra_addr & 0x08000000u)
+    ra_addr = (ra_addr & 0x3FFFFFFFu) - 0x08000000u;
+
+  if (n == 0 || n > 16 || ra_addr < USER_RAM_START || ra_addr >= s_mem_end ||
+      n > s_mem_end - ra_addr) {
+    s_rejected++;
+    return 0;
+  }
+
+  /* RA address 0 = PSP 0x08000000 (rcheevos rc_consoleinfo.c, PSP memory map).
+   * Byte reads: sets use addresses that a wider load would fault on. */
+  src = (const volatile uint8_t*)(0x08000000u + ra_addr);
+  for (i = 0; i < n; i++)
+    dst[i] = src[i];
+  return 1;
+}
+
+int agent_send(const char tag[4], const void* payload, uint32_t len)
+{
+  uint8_t hdr[8];
+  int rc;
+
+  memcpy(hdr, tag, 4);
+  hdr[4] = (uint8_t)len; hdr[5] = (uint8_t)(len >> 8); hdr[6] = (uint8_t)(len >> 16); hdr[7] = (uint8_t)(len >> 24);
+
+  /* one USB transfer per frame when it fits: every write is a round trip */
+  if (8 + len <= sizeof(s_tx)) {
+    memcpy(s_tx, hdr, 8);
+    if (len)
+      memcpy(s_tx + 8, payload, len);
+    return usb_link_write(s_tx, (int)(8 + len));
+  }
+  rc = usb_link_write(hdr, 8);
+  if (rc >= 0 && len > 0)
+    rc = usb_link_write(payload, (int)len);
+  return rc;
+}
+
+const uint8_t* notice_badge(uint32_t id)
+{
+  return agent_badge(id);
+}
+
+/* The card buffer comes from the kernel partition while a card shows,
+ * then goes back: the plugin itself stays as small as before. */
+static SceUID s_card_block = -1;
+
+void* notice_alloc(uint32_t size)
+{
+  static const int parts[] = { 1, 2 }; /* kernel first, then user */
+  int i;
+  for (i = 0; i < 2; i++) {
+    s_card_block = sceKernelAllocPartitionMemory(parts[i], "RAAgentCard", PSP_SMEM_Low, size, NULL);
+    if (s_card_block >= 0)
+      return sceKernelGetBlockHeadAddr(s_card_block);
+  }
+  log_str("notice: no memory for the card\r\n");
+  return 0;
+}
+
+void notice_free(void* p)
+{
+  (void)p;
+  if (s_card_block >= 0)
+    sceKernelFreePartitionMemory(s_card_block);
+  s_card_block = -1;
+}
+
+void agent_on_unlock(uint32_t id, uint32_t points, const char* title, const char* desc)
+{
+  notice_push(id, points, title, desc);
+  sprintf(s_line, "achievement unlocked: id %u, %u points, %s\r\n", (unsigned)id, (unsigned)points, title);
+  log_str(s_line);
+}
+
+static uint32_t clock_us(void)
+{
+  return sceKernelGetSystemTimeLow();
+}
+
+/* ---------------- game identification ---------------- */
+
+static int ends_with_pbp(const char* path)
+{
+  int n = (int)strlen(path);
+  if (n < 4)
+    return 0;
+  path += n - 4;
+  return path[0] == '.' && (path[1] == 'P' || path[1] == 'p') &&
+         (path[2] == 'B' || path[2] == 'b') && (path[3] == 'P' || path[3] == 'p');
+}
+
+static void identify_game(void)
+{
+  const char* init_file = sceKernelInitFileName();
+  int is_pbp, rc = RA_HASH_ERR_OPEN, tries;
+  unsigned t0, t1;
+
+  if (!init_file)
+    init_file = "";
+  is_pbp = ends_with_pbp(init_file) && strncmp(init_file, "disc0:", 6) != 0;
+
+  sceKernelDelayThread(1000 * 1000); /* let the game mount disc0: */
+
+  t0 = sceKernelGetSystemTimeLow();
+  for (tries = 0; tries < 30; tries++) {
+    rc = is_pbp ? ra_hash_pbp(init_file, s_hash) : ra_hash_disc(DISC_SFO, DISC_EBOOT, s_hash);
+    if (rc != RA_HASH_ERR_OPEN)
+      break;
+    sceKernelDelayThread(500 * 1000);
+  }
+  t1 = sceKernelGetSystemTimeLow();
+
+  {
+    const char* sfo = is_pbp ? init_file : DISC_SFO;
+    ra_sfo_read_string(sfo, is_pbp, "DISC_ID", s_serial, sizeof(s_serial));
+    ra_sfo_read_string(sfo, is_pbp, "TITLE", s_title, sizeof(s_title));
+    ra_sfo_read_string(sfo, is_pbp, "DISC_VERSION", s_version, sizeof(s_version));
+  }
+
+  log_line("=== PSP for xeRAbora v", VERSION_STR " ===");
+  log_line("title:    ", s_title);
+  log_line("serial:   ", s_serial);
+  log_line("version:  ", s_version);
+  log_line("file:     ", init_file);
+  if (rc == RA_HASH_OK) {
+    log_line("RA hash:  ", s_hash);
+  } else {
+    log_line("RA hash:  ", "ERROR");
+    strcpy(s_hash, "error");
+  }
+  sprintf(s_line, "hash time: %u ms, model: %d\r\n", (t1 - t0) / 1000, sceKernelGetModel());
+  log_str(s_line);
+}
+
+
+/* ---------------- offline mode ---------------- */
+
+#define RA_DIR    "ms0:/SEPLUGINS/pspforxerabora"
+#define LIST_DIR  RA_DIR "/lists"
+#define REC_DIR   RA_DIR "/rec"
+#define WL_MAGIC  0x43574152u /* "RAWC": cached watch list */
+#define OFFLINE_GRACE_US (5 * 1000 * 1000)
+
+static volatile int s_connected;   /* set by the connector thread */
+static char s_rec_path[128];
+
+static void make_dirs(void)
+{
+  sceIoMkdir(RA_DIR, 0777);
+  sceIoMkdir(LIST_DIR, 0777);
+  sceIoMkdir(REC_DIR, 0777);
+}
+
+static void list_path(char* out)
+{
+  sprintf(out, LIST_DIR "/%s.wl", s_hash);
+}
+
+/* Saves the list the bridge just sent, for the next offline session. */
+static void save_list_cache(void)
+{
+  char path[96];
+  uint32_t hdr[5];
+  SceUID fd;
+
+  make_dirs();
+  list_path(path);
+  fd = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+  if (fd < 0)
+    return;
+  hdr[0] = WL_MAGIC;
+  hdr[1] = agent_watch_count();
+  hdr[2] = agent_snap_bytes() - agent_node_count() * 8; /* bytes of direct values */
+  hdr[3] = agent_node_count();
+  hdr[4] = agent_snap_bytes();
+  sceIoWrite(fd, hdr, sizeof(hdr));
+  sceIoWrite(fd, agent_list_entries(), agent_watch_count() * 4);
+  sceIoWrite(fd, agent_list_nodes(), agent_node_count() * 12);
+  sceIoClose(fd);
+  log_line("watch list cached for offline play: ", path);
+}
+
+/* Loads the cached list into the agent. Returns 1 on success. */
+static int load_list_cache(void)
+{
+  char path[96];
+  uint32_t hdr[5], len;
+  uint8_t* blob;
+  const char* err;
+  SceUID fd;
+  int ok = 0;
+
+  list_path(path);
+  fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+  if (fd < 0)
+    return 0;
+  if (sceIoRead(fd, hdr, sizeof(hdr)) == (int)sizeof(hdr) && hdr[0] == WL_MAGIC &&
+      hdr[1] > 0 && hdr[1] <= AGENT_WATCH_MAX && hdr[3] <= AGENT_NODE_MAX) {
+    len = hdr[1] * 4 + hdr[3] * 12;
+    blob = (uint8_t*)rec_alloc(len);
+    if (blob) {
+      if (sceIoRead(fd, blob, len) == (int)len) {
+        err = agent_load_list(blob, hdr[1], hdr[2], hdr[3]);
+        if (err)
+          log_line("cached list rejected: ", err);
+        else
+          ok = 1;
+      }
+      rec_free(blob);
+    }
+  }
+  sceIoClose(fd);
+  return ok;
+}
+
+/* ---- recorder platform hooks: memory and a low-priority writer thread ---- */
+
+static SceUID s_blocks[8];
+
+/* Kernel partition only: taking memory from the game's partition could make
+ * the game itself run out later. No memory = no recording, never a crash. */
+void* rec_alloc(uint32_t size)
+{
+  int k;
+  SceUID b;
+  for (k = 0; k < 8 && s_blocks[k] > 0; k++)
+    ;
+  if (k == 8)
+    return 0;
+  b = sceKernelAllocPartitionMemory(1, "RAAgentRec", PSP_SMEM_Low, size, NULL);
+  if (b < 0)
+    return 0;
+  s_blocks[k] = b;
+  return sceKernelGetBlockHeadAddr(b);
+}
+
+void rec_free(void* p)
+{
+  int k;
+  for (k = 0; k < 8; k++) {
+    if (s_blocks[k] > 0 && sceKernelGetBlockHeadAddr(s_blocks[k]) == p) {
+      sceKernelFreePartitionMemory(s_blocks[k]);
+      s_blocks[k] = 0;
+      return;
+    }
+  }
+}
+
+static SceUID s_write_sema = -1;
+static volatile int s_job_which[2] = { -1, -1 };
+static const uint8_t* volatile s_job_data[2];
+static volatile uint32_t s_job_len[2];
+
+void rec_write(int which, const uint8_t* data, uint32_t len)
+{
+  s_job_data[which] = data;
+  s_job_len[which] = len;
+  s_job_which[which] = which;
+  sceKernelSignalSema(s_write_sema, 1);
+}
+
+static int writer_thread(SceSize args, void* argp)
+{
+  (void)args; (void)argp;
+  for (;;) {
+    int w;
+    sceKernelWaitSema(s_write_sema, 1, NULL);
+    for (w = 0; w < 2; w++) {
+      if (s_job_which[w] == w) {
+        /* open, append, close: a power-off loses at most this buffer */
+        SceUID fd = sceIoOpen(s_rec_path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
+        if (fd >= 0) {
+          sceIoWrite(fd, s_job_data[w], s_job_len[w]);
+          sceIoClose(fd);
+        }
+        s_job_which[w] = -1;
+        rec_buffer_done(w);
+      }
+    }
+  }
+  return 0;
+}
+
+static int connector_thread(SceSize args, void* argp)
+{
+  (void)args; (void)argp;
+  for (;;) {
+    usb_link_wait_connect();
+    s_connected = 1;
+    while (s_connected)
+      sceKernelDelayThread(100 * 1000);
+    sceKernelDelayThread(500 * 1000);
+  }
+  return 0;
+}
+
+/* Records until the Mac connects. Returns 0 if there is no cached list. */
+static int record_offline(SceUID thid)
+{
+  ScePspDateTime now;
+  rec_time t;
+  const char* err;
+  unsigned last_vc = 0;
+
+  if (!load_list_cache())
+    return 0;
+
+  memset(&now, 0, sizeof(now));
+  sceRtcGetCurrentClockLocalTime(&now);
+  t.year = (uint16_t)now.year; t.month = (uint8_t)now.month; t.day = (uint8_t)now.day;
+  t.hour = (uint8_t)now.hour; t.minute = (uint8_t)now.minute; t.second = (uint8_t)now.second;
+  make_dirs();
+  sprintf(s_rec_path, REC_DIR "/%.8s_%04u%02u%02u-%02u%02u%02u.rec", s_hash,
+          (unsigned)t.year, t.month, t.day, t.hour, t.minute, t.second);
+
+  {
+    /* the list blob straight from the agent: entries then nodes, contiguous in a temp buffer */
+    uint32_t len = agent_list_bytes();
+    uint8_t* blob = (uint8_t*)rec_alloc(len);
+    if (!blob)
+      return 0;
+    memcpy(blob, agent_list_entries(), agent_watch_count() * 4);
+    memcpy(blob + agent_watch_count() * 4, agent_list_nodes(), agent_node_count() * 12);
+    err = rec_start(s_hash, s_serial, &t, agent_snap_bytes(), agent_watch_count(),
+                    agent_snap_bytes() - agent_node_count() * 8, agent_node_count(), blob, len, clock_us());
+    rec_free(blob);
+  }
+  if (err) {
+    log_line("offline recording not started: ", err);
+    log_flush();
+    return 0;
+  }
+  log_line("offline: recording to ", s_rec_path);
+  log_flush();
+  notice_push_info("RETROACHIEVEMENTS - OFFLINE", "Recording for RetroAchievements",
+                   "Achievements unlock when you connect to your Mac");
+
+  sceKernelChangeThreadPriority(thid, PRIO_STREAM);
+  while (!s_connected) {
+    unsigned vc;
+    sceDisplayWaitVblankStart();
+    vc = (unsigned)sceDisplayGetVcount();
+    agent_capture(vc, clock_us, 0);
+    rec_frame(agent_captured_values(), last_vc ? vc - last_vc : 0, clock_us());
+    last_vc = vc;
+    notice_draw();
+    rec_tick(clock_us());
+  }
+  sceKernelChangeThreadPriority(thid, PRIO_NORMAL);
+
+  rec_stop();
+  while (!rec_finish_step())
+    sceKernelDelayThread(20 * 1000);
+  sprintf(s_line, "offline: stopped, %u frames, %u dropped, %u bytes\r\n",
+          (unsigned)rec_frames(), (unsigned)rec_dropped(), (unsigned)rec_bytes_out());
+  log_str(s_line);
+  log_flush();
+  rec_release();
+  agent_reset();
+  return 1;
+}
+
+/* Copies every recording to the Mac (host0:/recordings/), then deletes it here. */
+static void upload_recordings(void)
+{
+  SceUID dir = sceIoDopen(REC_DIR);
+  SceIoDirent e;
+  uint8_t* buf;
+  int sent = 0;
+
+  if (dir < 0)
+    return;
+  buf = (uint8_t*)rec_alloc(16 * 1024);
+  if (!buf) {
+    sceIoDclose(dir);
+    return;
+  }
+  sceIoMkdir("host0:/recordings", 0777);
+
+  memset(&e, 0, sizeof(e));
+  while (sceIoDread(dir, &e) > 0) {
+    char src[192], part[192], dst[192];
+    int n = (int)strlen(e.d_name), ok = 1;
+    SceUID in, out;
+
+    if (n < 5 || strcmp(e.d_name + n - 4, ".rec") != 0) {
+      memset(&e, 0, sizeof(e));
+      continue;
+    }
+    sprintf(src, REC_DIR "/%s", e.d_name);
+    sprintf(part, "host0:/recordings/%s.part", e.d_name);
+    sprintf(dst, "host0:/recordings/%s", e.d_name);
+    in = sceIoOpen(src, PSP_O_RDONLY, 0);
+    out = sceIoOpen(part, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+    if (in < 0 || out < 0) {
+      ok = 0;
+    } else {
+      int r;
+      while ((r = sceIoRead(in, buf, 16 * 1024)) > 0)
+        if (sceIoWrite(out, buf, r) != r) {
+          ok = 0;
+          break;
+        }
+      if (r < 0)
+        ok = 0;
+    }
+    if (in >= 0) sceIoClose(in);
+    if (out >= 0) sceIoClose(out);
+    if (ok && sceIoRename(part, dst) >= 0) {
+      sceIoRemove(src);
+      sent++;
+      log_line("uploaded to the Mac: ", e.d_name);
+    } else {
+      log_line("upload failed (kept on the PSP): ", e.d_name);
+    }
+    memset(&e, 0, sizeof(e));
+  }
+  sceIoDclose(dir);
+  rec_free(buf);
+  log_flush();
+  if (sent)
+    notice_push_info("RETROACHIEVEMENTS - SYNC", "Offline play sent to your Mac",
+                     "The Mac bridge replays it into xeRAbora now");
+}
+
+
+/* ---------------- main loop ---------------- */
+
+static int send_hello(void)
+{
+  sprintf(s_line, "PSP for xeRAbora %s\n%s\n%s\n%s\n%s", VERSION_STR, s_serial, s_hash, s_title, s_version);
+  return agent_send("HELO", s_line, (uint32_t)strlen(s_line));
+}
+
+static void poll_rx(void)
+{
+  int n;
+  /* drain everything the Mac has sent */
+  while ((n = usb_link_read(s_rx, (int)sizeof(s_rx), 0)) > 0)
+    agent_rx(s_rx, n);
+}
+
+static void session(SceUID thid)
+{
+  unsigned last_hello, last_vc = 0, skipped = 0;
+  int was_streaming = 0, first_frame = 0;
+
+  agent_reset();
+  send_hello();
+  last_hello = sceKernelGetSystemTimeLow();
+
+  for (;;) {
+    poll_rx();
+    if (s_log_len > 0)
+      log_flush(); /* e.g. an unlock line from agent_on_unlock() */
+
+    if (agent_streaming() != was_streaming) {
+      was_streaming = agent_streaming();
+      first_frame = was_streaming;
+      /* high priority only while streaming: the thread sleeps until vblank,
+         reads ~30 us of memory, then sleeps in the USB write */
+      sceKernelChangeThreadPriority(thid, was_streaming ? PRIO_STREAM : PRIO_NORMAL);
+      if (was_streaming)
+        sprintf(s_line, "watch list loaded: %u entries, %u pointer nodes, %u bytes per snapshot\r\n",
+                (unsigned)agent_watch_count(), (unsigned)agent_node_count(), (unsigned)agent_snap_bytes());
+      else
+        sprintf(s_line, "streaming stopped\r\n");
+      log_str(s_line);
+      log_flush();
+      if (was_streaming)
+        save_list_cache();
+    }
+
+    if (!agent_streaming()) {
+      /* no watch list yet: repeat HELO every 2 s (the bridge may start later) */
+      if (sceKernelGetSystemTimeLow() - last_hello > 2000 * 1000) {
+        if (send_hello() < 0)
+          return; /* the Mac went away */
+        last_hello = sceKernelGetSystemTimeLow();
+      }
+      sceKernelDelayThread(50 * 1000);
+      continue;
+    }
+
+    sceDisplayWaitVblankStart();
+    {
+      unsigned vc = (unsigned)sceDisplayGetVcount();
+      if (last_vc != 0 && vc > last_vc + 1)
+        skipped += vc - last_vc - 1;
+      last_vc = vc;
+      agent_capture(vc, clock_us, skipped);
+    }
+    notice_draw();
+
+    if (agent_send_captured() < 0)
+      return; /* the Mac went away */
+
+    if (first_frame) {
+      sprintf(s_line, "first snapshot sent (%u reads outside user RAM -> zeros)\r\n", (unsigned)s_rejected);
+      log_str(s_line);
+      log_flush();
+      first_frame = 0;
+    }
+  }
+}
+
+static int agent_thread(SceSize args, void* argp)
+{
+  char report[512];
+  int rc;
+  SceUID thid = sceKernelGetThreadId();
+
+  (void)args; (void)argp;
+
+  identify_game();
+  log_str("readable RA range: 0x00800000 - 0x02000000 (user RAM)\r\n");
+  log_flush();
+
+  rc = usb_link_start(report, sizeof(report));
+  log_str(report);
+  log_str(rc < 0 ? "USB: FAILED (offline recording still works)\r\n" : "USB: ready, waiting for the Mac\r\n");
+  log_flush();
+
+  s_write_sema = sceKernelCreateSema("RAAgentRecSema", 0, 0, 2, NULL);
+  {
+    SceUID w = sceKernelCreateThread("RAAgentRecWriter", writer_thread, 0x50, 0x2000, 0, NULL);
+    if (w >= 0)
+      sceKernelStartThread(w, 0, NULL);
+    if (rc >= 0) {
+      SceUID c = sceKernelCreateThread("RAAgentConnect", connector_thread, PRIO_NORMAL, 0x1000, 0, NULL);
+      if (c >= 0)
+        sceKernelStartThread(c, 0, NULL);
+    }
+  }
+
+  for (;;) {
+    unsigned since = sceKernelGetSystemTimeLow();
+
+    /* wait for the Mac; after OFFLINE_GRACE_US without it, record if we can */
+    while (!s_connected && sceKernelGetSystemTimeLow() - since < OFFLINE_GRACE_US)
+      sceKernelDelayThread(100 * 1000);
+    if (!s_connected) {
+      if (!record_offline(thid)) {
+        /* no cached list for this game: just wait for the Mac */
+        while (!s_connected)
+          sceKernelDelayThread(200 * 1000);
+      }
+    }
+
+    log_str("Mac connected\r\n");
+    log_flush();
+    sceKernelDelayThread(200 * 1000);
+    upload_recordings();
+    session(thid);
+    sceKernelChangeThreadPriority(thid, PRIO_NORMAL);
+    log_str("Mac disconnected\r\n");
+    log_flush();
+    s_connected = 0; /* the connector thread waits for the next connection */
+    sceKernelDelayThread(500 * 1000);
+  }
+  return 0;
+}
+
+int module_start(SceSize args, void* argp)
+{
+  SceUID th = sceKernelCreateThread("RAAgent", agent_thread, PRIO_NORMAL, 0x4000, 0, NULL);
+  if (th >= 0)
+    sceKernelStartThread(th, args, argp);
+  return 0;
+}
+
+int module_stop(SceSize args, void* argp)
+{
+  (void)args; (void)argp;
+  return 0;
+}

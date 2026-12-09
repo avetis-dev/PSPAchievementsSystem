@@ -2,30 +2,70 @@ name: Build
 
 on:
   push:
-    branches: ["main", "master"]
+    branches: ["main", "v2"]
+    tags: ["v*"]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  build:
+  plugin:
+    name: PSP plugin
     runs-on: ubuntu-latest
     container: ghcr.io/pspdev/pspsdk:latest
-
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Build PRX
-        run: |
-          make clean
-          make
-          make dist
-
-      - name: Upload PRX
-        uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v4
+      - name: Build pspforxerabora.prx
+        run: make
+      - uses: actions/upload-artifact@v4
         with:
-          name: PSPAchievementsNG-prx
-          path: dist/PSPAchievementsNG.prx
+          name: pspforxerabora-prx
+          path: pspforxerabora.prx
           if-no-files-found: error
+
+  test:
+    name: Hash tests against rcheevos
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out rcheevos
+        run: |
+          git clone https://github.com/RetroAchievements/rcheevos ../rcheevos
+          git -C ../rcheevos checkout 5a109c7b63ee39d2ea1d128b3df73c372a3bea21
+      - name: Run tests
+        run: make test
+
+  package:
+    name: Release package
+    needs: [plugin, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pspforxerabora-prx
+          path: .
+      - name: Pack the zip
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="dev-${GITHUB_SHA::7}"
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          scripts/make_release.sh "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PSP-for-xeRAbora-${{ env.VERSION }}
+          path: dist/PSP-for-xeRAbora-${{ env.VERSION }}.zip
+          if-no-files-found: error
+      - name: Draft a GitHub release for a version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: dist/PSP-for-xeRAbora-${{ env.VERSION }}.zip

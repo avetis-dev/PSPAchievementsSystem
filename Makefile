@@ -1,25 +1,27 @@
-.PHONY: all plugin clean rebuild dist public-check release
+TARGET = pspforxerabora
+OBJS   = src/main.o src/agent.o src/record.o src/notice.o src/font_data.o src/usb_link.o src/ra_hash.o src/md5.o
 
-VERSION ?= 2.0.0
+INCDIR =
+CFLAGS = -Os -G0 -Wall -fno-pic -fno-builtin -DRA_PSP
+ASFLAGS = $(CFLAGS)
 
-all: plugin
+BUILD_PRX = 1
+USE_KERNEL_LIBS = 1
+PSP_FW_VERSION = 660
 
-plugin:
-	$(MAKE) -C plugin
+LIBDIR =
+LIBS = -lpsprtc -lpspsystemctrl_kernel -lpsploadcore_kernel_660 -lpspmodulemgr_kernel_660 -lpspsysmem_kernel_660 -lpspusb -lpspdisplay -lpspinit_kernel_660 -lpspsysclib_kernel_660 -lpspthreadman_kernel_660
+LDFLAGS = -nostartfiles
 
-clean:
-	$(MAKE) -C plugin clean
-	rm -f dist/PSPAchievementsNG.prx dist/config.ini
+PSPSDK = $(shell psp-config --pspsdk-path)
+include $(PSPSDK)/lib/build.mak
 
-rebuild: clean all
-
-dist: plugin
-	mkdir -p dist
-	cp plugin/PSPAchievementsNG.prx dist/
-	cp config.ini dist/
-
-public-check:
-	python3 scripts/check_public_tree.py .
-
-release: public-check dist
-	python3 scripts/make_release.py --version $(VERSION)
+# PC test (needs a checkout of rcheevos in ../rcheevos)
+RCHEEVOS ?= ../rcheevos
+.PHONY: test
+test:
+	gcc -O1 -w -DRC_HASH_NO_ENCRYPTED -I $(RCHEEVOS)/include -I $(RCHEEVOS)/src -I $(RCHEEVOS)/src/hash \
+	  -I $(RCHEEVOS)/test/hash -I $(RCHEEVOS)/test test/test_hash.c src/ra_hash.c src/md5.c \
+	  $(RCHEEVOS)/test/hash/hash_data.c \
+	  $(filter-out %/md5.c,$(wildcard $(RCHEEVOS)/src/hash/*.c $(RCHEEVOS)/src/util/*.c $(RCHEEVOS)/src/runtime/*.c)) \
+	  -lm -o test_hash && ./test_hash
