@@ -12,6 +12,9 @@
 #include "font_data.h"
 
 #include <pspdisplay.h>
+#ifndef NOTICE_HOST
+#include <pspsdk.h>
+#endif
 #include <string.h>
 #include <stdio.h>
 
@@ -138,6 +141,28 @@ static int s_same_top, s_need_copy;
 
 static void* s_fb;
 static int s_bw, s_fmt;
+static volatile int s_busy;      /* someone is drawing or changing the card */
+static volatile int s_hook_age = 1000; /* vblanks since the game last showed a frame through the hook */
+
+/* one drawer at a time: our thread (vblank) or the game's thread (the hook) */
+static int lock_card(void)
+{
+#ifdef NOTICE_HOST
+  if (s_busy) return 0;
+  s_busy = 1;
+  return 1;
+#else
+  int ok;
+  unsigned intr = pspSdkDisableInterrupts();
+  ok = !s_busy;
+  if (ok)
+    s_busy = 1;
+  pspSdkEnableInterrupts(intr);
+  return ok;
+#endif
+}
+
+static void unlock_card(void) { s_busy = 0; }
 
 static uint32_t pack(uint32_t rgb)
 {
@@ -406,13 +431,55 @@ static void blit_card(void)
   }
 }
 
+/* the card and its time-left bar into one frame buffer */
+static void put_card(void* top, int bw, int fmt)
+{
+  int bar_w = TEXT_R - TEXT_X, filled = bar_w * s_frames_left / SHOW_FRAMES, x;
+  uint32_t gold, track;
+
+#ifdef NOTICE_HOST
+  s_fb = top;                       /* PC preview (test/render_card.c) */
+#else
+  s_fb = (void*)(((uint32_t)top & 0x1FFFFFFFu) | 0x40000000u); /* uncached: visible at once */
+#endif
+  s_bw = bw;
+  s_fmt = fmt;
+  blit_card();
+
+  gold = pack(C_GOLD);
+  track = pack(C_TRACK);
+  for (x = 0; x < bar_w; x++) {
+    screen_pset(TEXT_X + x, CARD_Y + CARD_H - 7, x < filled ? gold : track);
+    screen_pset(TEXT_X + x, CARD_Y + CARD_H - 6, x < filled ? gold : track);
+  }
+}
+
+/* The game hands a finished frame to the display (sceDisplaySetFrameBuf):
+ * the card goes on top of it right then, so it is the last thing drawn into
+ * that frame and nothing the game draws later can cover or blink it. */
+void notice_on_frame(void* top, int bw, int fmt)
+{
+  s_hook_age = 0;
+  if (s_count == 0 || !s_card || !s_rendered || !top || bw < 480 || bw > 1024)
+    return;
+  if (!lock_card())
+    return;
+  put_card(top, bw, fmt);
+  s_last_top = top;
+  unlock_card();
+}
+
 void notice_draw(void)
 {
   void* top = 0;
   int bw = 0, fmt = 0;
 
+  if (s_hook_age < 1000)
+    s_hook_age++;
   if (s_count == 0)
     return;
+  if (!lock_card())
+    return;                       /* the game is drawing the card right now */
 
   if (s_card == 0) {
     s_card = (uint16_t (*)[CARD_W])notice_alloc(sizeof(uint16_t) * CARD_W * CARD_H);
@@ -420,6 +487,7 @@ void notice_draw(void)
       /* no memory right now: drop this notice rather than slow the game */
       s_head = (s_head + 1) % QUEUE_MAX;
       s_count--;
+      unlock_card();
       return;
     }
   }
@@ -430,36 +498,19 @@ void notice_draw(void)
     s_need_copy = 1;
   }
 
-  sceDisplayGetFrameBuf(&top, &bw, &fmt, PSP_DISPLAY_SETBUF_IMMEDIATE);
-  /* Copy only when the game shows a new buffer: a double-buffered game never
-   * draws into the buffer on screen, so a 30 fps game needs one copy per
-   * game frame, not two. Every 4th vblank we copy anyway, for the rare game
-   * that draws into the visible buffer. */
-  s_same_top++;
-  if (top != s_last_top || fmt != s_fmt || s_same_top >= 4)
-    s_need_copy = 1;
-  if (s_need_copy && top != 0 && bw >= 480 && bw <= 1024) {
-    s_need_copy = 0;
-    s_same_top = 0;
-    s_last_top = top;
-    int bar_w = TEXT_R - TEXT_X, filled = bar_w * s_frames_left / SHOW_FRAMES, x;
-    uint32_t gold, track;
-
-#ifdef NOTICE_HOST
-    s_fb = top;                       /* PC preview (test/render_card.c) */
-#else
-    s_fb = (void*)(((uint32_t)top & 0x1FFFFFFFu) | 0x40000000u); /* uncached: visible at once */
-#endif
-    s_bw = bw;
-    s_fmt = fmt;
-    blit_card();
-
-    /* time-left bar, straight onto the screen */
-    gold = pack(C_GOLD);
-    track = pack(C_TRACK);
-    for (x = 0; x < bar_w; x++) {
-      screen_pset(TEXT_X + x, CARD_Y + CARD_H - 7, x < filled ? gold : track);
-      screen_pset(TEXT_X + x, CARD_Y + CARD_H - 6, x < filled ? gold : track);
+  /* No frames through the hook lately (a game that draws into the visible
+   * buffer, or the hook is not installed): copy at vblank instead. Only when
+   * the game shows a new buffer, or every 4th vblank. */
+  if (s_hook_age > 8) {
+    sceDisplayGetFrameBuf(&top, &bw, &fmt, PSP_DISPLAY_SETBUF_IMMEDIATE);
+    s_same_top++;
+    if (top != s_last_top || fmt != s_fmt || s_same_top >= 4)
+      s_need_copy = 1;
+    if (s_need_copy && top != 0 && bw >= 480 && bw <= 1024) {
+      s_need_copy = 0;
+      s_same_top = 0;
+      s_last_top = top;
+      put_card(top, bw, fmt);
     }
   }
 
@@ -473,4 +524,5 @@ void notice_draw(void)
       s_card = 0;
     }
   }
+  unlock_card();
 }

@@ -24,6 +24,10 @@ void notice_push_info(const char* label, const char* title, const char* desc);
 /* Call right after vblank, every frame. */
 void notice_draw(void);
 
+/* Call from a sceDisplaySetFrameBuf hook, with the frame the game is about to
+ * show: the card is drawn into it there, so it never blinks. */
+void notice_on_frame(void* top, int bw, int fmt);
+
 /* Supplied by the platform: 48x48 RGB888 badge for this achievement, or 0. */
 const uint8_t* notice_badge(uint32_t id);
 

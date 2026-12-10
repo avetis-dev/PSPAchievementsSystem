@@ -23,7 +23,9 @@
 #include <pspdisplay.h>
 #include <pspsysmem_kernel.h>
 #include <psprtc.h>
+#include <systemctrl.h>
 #include <string.h>
+#include <math.h>
 #include <stdio.h>
 
 #include "ra_hash.h"
@@ -144,6 +146,8 @@ int agent_send(const char tag[4], const void* payload, uint32_t len)
 static uint8_t s_off_badge[OFFACH_BADGE_BYTES];
 static uint32_t s_off_badge_id;
 
+static void chime(void);
+
 const uint8_t* notice_badge(uint32_t id)
 {
   if (id && id == s_off_badge_id)
@@ -179,6 +183,7 @@ void notice_free(void* p)
 void agent_on_unlock(uint32_t id, uint32_t points, const char* title, const char* desc)
 {
   notice_push(id, points, title, desc);
+  chime();
   sprintf(s_line, "achievement unlocked: id %u, %u points, %s\r\n", (unsigned)id, (unsigned)points, title);
   log_str(s_line);
 }
@@ -255,6 +260,114 @@ static void identify_game(void)
 
 static volatile int s_connected;   /* set by the connector thread */
 static char s_rec_path[128];
+
+
+/* ---- the card on top of each finished game frame: hook sceDisplaySetFrameBuf ---- */
+
+static int (*s_orig_setfb)(void* top, int bw, int fmt, int sync);
+
+static int setfb_hook(void* top, int bw, int fmt, int sync)
+{
+  if (top)
+    notice_on_frame(top, bw, fmt);
+  return s_orig_setfb(top, bw, fmt, sync);
+}
+
+static void hook_display(void)
+{
+  u32 f = sctrlHENFindFunction("sceDisplay_Service", "sceDisplay", 0x289D82FE);
+  if (f) {
+    s_orig_setfb = (int (*)(void*, int, int, int))f;
+    sctrlHENPatchSyscall((void*)f, setfb_hook);
+  }
+  log_str(f ? "display: card drawn into each finished frame\r\n" : "display: hook not found, card at vblank\r\n");
+}
+
+/* ---- a short chime with each achievement card ---- */
+
+#define CHIME_RATE   44100
+#define CHIME_BLOCK  1024     /* samples per output call (multiple of 64) */
+
+static int (*s_audio_reserve)(int ch, int samples, int format);
+static int (*s_audio_release)(int ch);
+static int (*s_audio_output)(int ch, int vol, void* buf);
+static SceUID s_chime_sema = -1;
+static int s_chime_off;
+static short s_chime_buf[CHIME_BLOCK * 2];
+
+/* two bright notes, a fifth apart, each fading out */
+static void chime_fill(int start)
+{
+  static const float f1 = 1318.5f, f2 = 1975.5f;      /* E6, B6 */
+  const int n1 = CHIME_RATE * 11 / 100, total = CHIME_RATE * 42 / 100;
+  int i;
+  for (i = 0; i < CHIME_BLOCK; i++) {
+    int t = start + i;
+    float v = 0.0f;
+    if (t < n1) {
+      float e = 1.0f - (float)t / (float)n1;
+      v = sinf(6.2831853f * f1 * (float)t / CHIME_RATE) * e * e;
+    } else if (t < total) {
+      int u = t - n1;
+      float e = 1.0f - (float)u / (float)(total - n1);
+      v = sinf(6.2831853f * f2 * (float)u / CHIME_RATE) * e * e;
+    }
+    if (t < 64)
+      v *= (float)t / 64.0f;                              /* no click at the start */
+    s_chime_buf[2 * i] = s_chime_buf[2 * i + 1] = (short)(v * 9000.0f);
+  }
+}
+
+static int chime_thread(SceSize args, void* argp)
+{
+  (void)args; (void)argp;
+  for (;;) {
+    int ch, t;
+    sceKernelWaitSema(s_chime_sema, 1, NULL);
+    ch = s_audio_reserve(-1, CHIME_BLOCK, 0);           /* any free channel, stereo */
+    if (ch < 0)
+      continue;                                           /* the game holds them all: stay quiet */
+    for (t = 0; t < CHIME_RATE * 42 / 100; t += CHIME_BLOCK) {
+      chime_fill(t);
+      s_audio_output(ch, 0x8000, s_chime_buf);
+    }
+    s_audio_release(ch);
+  }
+  return 0;
+}
+
+static void chime_start(void)
+{
+  SceUID fd = sceIoOpen(RA_DIR "/nosound.txt", PSP_O_RDONLY, 0);
+  if (fd >= 0) {
+    sceIoClose(fd);
+    s_chime_off = 1;
+    log_str("sound: off (nosound.txt)\r\n");
+    return;
+  }
+  s_audio_reserve = (int (*)(int, int, int))sctrlHENFindFunction("sceAudio_Driver", "sceAudio", 0x5EC81C55);
+  s_audio_release = (int (*)(int))sctrlHENFindFunction("sceAudio_Driver", "sceAudio", 0x6FC46853);
+  s_audio_output = (int (*)(int, int, void*))sctrlHENFindFunction("sceAudio_Driver", "sceAudio", 0x136CAF51);
+  if (!s_audio_reserve || !s_audio_release || !s_audio_output) {
+    s_chime_off = 1;
+    log_str("sound: audio functions not found\r\n");
+    return;
+  }
+  s_chime_sema = sceKernelCreateSema("PSPforxeRAboraChime", 0, 0, 4, NULL);
+  {
+    SceUID t = sceKernelCreateThread("PSPforxeRAboraChime", chime_thread, 0x20, 0x1000, 0, NULL);
+    if (t >= 0)
+      sceKernelStartThread(t, 0, NULL);
+    else
+      s_chime_off = 1;
+  }
+}
+
+static void chime(void)
+{
+  if (!s_chime_off && s_chime_sema >= 0)
+    sceKernelSignalSema(s_chime_sema, 1);
+}
 
 static void make_dirs(void)
 {
@@ -438,6 +551,7 @@ static void on_offline_unlock(const offach_info* a)
     }
   }
   notice_push(a->id, a->points, a->title, a->desc);   /* the same card as online */
+  chime();
 
   /* remember it, so the card does not show again before the next sync */
   shown_path(path);
@@ -871,6 +985,8 @@ static int agent_thread(SceSize args, void* argp)
   (void)args; (void)argp;
 
   identify_game();
+  hook_display();
+  chime_start();
   log_str("readable RA range: 0x00800000 - 0x02000000 (user RAM)\r\n");
   log_flush();
 
