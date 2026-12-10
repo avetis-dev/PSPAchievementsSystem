@@ -269,7 +269,7 @@ static int (*s_orig_setfb)(void* top, int bw, int fmt, int sync);
 static int setfb_hook(void* top, int bw, int fmt, int sync)
 {
   if (top)
-    notice_on_frame(top, bw, fmt);
+    notice_on_frame(top, bw, fmt, sync);
   return s_orig_setfb(top, bw, fmt, sync);
 }
 
@@ -281,6 +281,14 @@ static void hook_display(void)
     sctrlHENPatchSyscall((void*)f, setfb_hook);
   }
   log_str(f ? "display: card drawn into each finished frame\r\n" : "display: hook not found, card at vblank\r\n");
+}
+
+/* one line in the log after each card: how it reached the screen */
+static void card_report(void)
+{
+  char line[160];
+  if (notice_report(line, sizeof(line)))
+    log_str(line);
 }
 
 /* ---- a short chime with each achievement card ---- */
@@ -808,12 +816,13 @@ static int record_offline(SceUID thid)
   while (!s_connected) {
     unsigned vc;
     sceDisplayWaitVblankStart();
+    notice_draw();                  /* first: the card is near the top of the screen */
     vc = (unsigned)sceDisplayGetVcount();
     agent_capture(vc, clock_us, 0);
     rec_frame(agent_captured_values(), last_vc ? vc - last_vc : 0, clock_us());
     offline_cards_frame();
     last_vc = vc;
-    notice_draw();
+    card_report();
     rec_tick(clock_us());
   }
   sceKernelChangeThreadPriority(thid, PRIO_NORMAL);
@@ -955,6 +964,7 @@ static void session(SceUID thid)
     }
 
     sceDisplayWaitVblankStart();
+    notice_draw();                  /* first: the card is near the top of the screen */
     {
       unsigned vc = (unsigned)sceDisplayGetVcount();
       if (last_vc != 0 && vc > last_vc + 1)
@@ -962,7 +972,7 @@ static void session(SceUID thid)
       last_vc = vc;
       agent_capture(vc, clock_us, skipped);
     }
-    notice_draw();
+    card_report();
 
     if (agent_send_captured() < 0)
       return; /* the Mac went away */

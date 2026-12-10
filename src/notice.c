@@ -137,7 +137,7 @@ static uint16_t (*s_card)[CARD_W];
 static uint16_t s_span0[CARD_H], s_span1[CARD_H]; /* visible columns per row (rounded corners) */
 static int s_rendered;                            /* s_card holds the current notice */
 static void* s_last_top;                          /* buffer we last copied the card to */
-static int s_same_top, s_need_copy;
+static int s_need_copy;
 
 static void* s_fb;
 static int s_bw, s_fmt;
@@ -432,11 +432,8 @@ static void blit_card(void)
 }
 
 /* the card and its time-left bar into one frame buffer */
-static void put_card(void* top, int bw, int fmt)
+static void set_target(void* top, int bw, int fmt)
 {
-  int bar_w = TEXT_R - TEXT_X, filled = bar_w * s_frames_left / SHOW_FRAMES, x;
-  uint32_t gold, track;
-
 #ifdef NOTICE_HOST
   s_fb = top;                       /* PC preview (test/render_card.c) */
 #else
@@ -444,26 +441,114 @@ static void put_card(void* top, int bw, int fmt)
 #endif
   s_bw = bw;
   s_fmt = fmt;
-  blit_card();
+}
 
-  gold = pack(C_GOLD);
-  track = pack(C_TRACK);
+static void put_bar(void)
+{
+  int bar_w = TEXT_R - TEXT_X, filled = bar_w * s_frames_left / SHOW_FRAMES, x;
+  uint32_t gold = pack(C_GOLD), track = pack(C_TRACK);
   for (x = 0; x < bar_w; x++) {
     screen_pset(TEXT_X + x, CARD_Y + CARD_H - 7, x < filled ? gold : track);
     screen_pset(TEXT_X + x, CARD_Y + CARD_H - 6, x < filled ? gold : track);
   }
 }
 
+/* A few pixels of the card (not the time bar) as they are in the frame buffer
+ * right after drawing: later they tell whether a buffer still shows the card. */
+#define SIG_N 9
+static const uint16_t s_sig_x[SIG_N] = { 20, 180, 340, 20, 180, 340, 20, 180, 340 };
+static const uint8_t s_sig_y[SIG_N] = { 10, 10, 10, 30, 30, 30, 46, 46, 46 };
+static uint32_t s_sig[SIG_N];
+static int s_sig_fmt = -1;
+
+static uint32_t fb_pixel(int x, int y)
+{
+  if (s_fmt == PSP_DISPLAY_PIXEL_FORMAT_8888)
+    return ((volatile uint32_t*)s_fb)[(CARD_Y + y) * s_bw + CARD_X + x];
+  return ((volatile uint16_t*)s_fb)[(CARD_Y + y) * s_bw + CARD_X + x];
+}
+
+static int card_present(void* top, int bw, int fmt)
+{
+  int i;
+  if (fmt != s_sig_fmt)
+    return 0;
+  set_target(top, bw, fmt);
+  for (i = 0; i < SIG_N; i++)
+    if (fb_pixel(s_sig_x[i], s_sig_y[i]) != s_sig[i])
+      return 0;
+  return 1;
+}
+
+static void put_card(void* top, int bw, int fmt)
+{
+  int i;
+  set_target(top, bw, fmt);
+  blit_card();
+  put_bar();
+  for (i = 0; i < SIG_N; i++)
+    s_sig[i] = fb_pixel(s_sig_x[i], s_sig_y[i]);
+  s_sig_fmt = fmt;
+}
+
+/* what happened to the card, for the log (one line per card) */
+static struct {
+  unsigned hook, hook_busy, vblank_draw, repaired, frames, sync_mask, tops;
+  void* top[3];
+  int fmt;
+} s_st;
+static char s_report[160];
+static volatile int s_report_ready;
+
+static void stat_top(void* top)
+{
+  unsigned i;
+  for (i = 0; i < s_st.tops && i < 3; i++)
+    if (s_st.top[i] == top)
+      return;
+  if (s_st.tops < 3)
+    s_st.top[s_st.tops] = top;
+  s_st.tops++;
+}
+
+static void stat_finish(void)
+{
+  if (s_report_ready)
+    return;                         /* the last line was not taken yet */
+  snprintf(s_report, sizeof(s_report),
+           "card: %u vblanks, game frames %u (busy %u, sync mask %u, buffers %u, fmt %d), "
+           "drawn at vblank %u, repaired %u\r\n",
+           s_st.frames, s_st.hook, s_st.hook_busy, s_st.sync_mask, s_st.tops, s_st.fmt,
+           s_st.vblank_draw, s_st.repaired);
+  s_report_ready = 1;
+}
+
+int notice_report(char* out, int n)
+{
+  if (!s_report_ready)
+    return 0;
+  strncpy(out, s_report, n - 1);
+  out[n - 1] = 0;
+  s_report_ready = 0;
+  return 1;
+}
+
 /* The game hands a finished frame to the display (sceDisplaySetFrameBuf):
  * the card goes on top of it right then, so it is the last thing drawn into
  * that frame and nothing the game draws later can cover or blink it. */
-void notice_on_frame(void* top, int bw, int fmt)
+void notice_on_frame(void* top, int bw, int fmt, int sync)
 {
   s_hook_age = 0;
   if (s_count == 0 || !s_card || !s_rendered || !top || bw < 480 || bw > 1024)
     return;
-  if (!lock_card())
+  s_st.hook++;
+  s_st.sync_mask |= 1u << (sync & 7);
+  s_st.fmt = fmt;
+  stat_top(top);
+  if (!lock_card()) {
+    s_st.hook_busy++;               /* the vblank check puts it in if it is missing */
     return;
+  }
   put_card(top, bw, fmt);
   s_last_top = top;
   unlock_card();
@@ -498,19 +583,22 @@ void notice_draw(void)
     s_need_copy = 1;
   }
 
-  /* No frames through the hook lately (a game that draws into the visible
-   * buffer, or the hook is not installed): copy at vblank instead. Only when
-   * the game shows a new buffer, or every 4th vblank. */
-  if (s_hook_age > 8) {
-    sceDisplayGetFrameBuf(&top, &bw, &fmt, PSP_DISPLAY_SETBUF_IMMEDIATE);
-    s_same_top++;
-    if (top != s_last_top || fmt != s_fmt || s_same_top >= 4)
-      s_need_copy = 1;
-    if (s_need_copy && top != 0 && bw >= 480 && bw <= 1024) {
+  /* Every vblank: the buffer on screen now must show the card. The game
+   * normally gets it through the hook; when it did not (the game drew over it
+   * later, the hook was busy, or there is no hook), put it in right away. */
+  s_st.frames++;
+  sceDisplayGetFrameBuf(&top, &bw, &fmt, PSP_DISPLAY_SETBUF_IMMEDIATE);
+  if (top != 0 && bw >= 480 && bw <= 1024) {
+    if (s_need_copy || !card_present(top, bw, fmt)) {
+      if (s_hook_age > 8 || s_need_copy)
+        s_st.vblank_draw++;
+      else
+        s_st.repaired++;
       s_need_copy = 0;
-      s_same_top = 0;
-      s_last_top = top;
       put_card(top, bw, fmt);
+      s_last_top = top;
+    } else {
+      put_bar();                    /* card intact: only the time bar moves */
     }
   }
 
@@ -519,6 +607,9 @@ void notice_draw(void)
     s_count--;
     s_frames_left = SHOW_FRAMES;
     s_rendered = 0;
+    stat_finish();
+    memset(&s_st, 0, sizeof(s_st));
+    s_sig_fmt = -1;
     if (s_count == 0) {
       notice_free(s_card);
       s_card = 0;
