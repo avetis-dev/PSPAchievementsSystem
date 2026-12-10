@@ -77,6 +77,24 @@ anything yet. If it does not show, check that the line in
 `game, ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx, on`
 and that the PSP was restarted after you added it.
 
+**After plugging in, the client loads a different game first.**
+That is the sync of your offline play: the client loads the game you played
+unplugged, replays the recording, then loads the game you are playing now.
+It happens once per recording. If the PSP is plugged in more than five
+seconds after the game starts, the PSP has already started recording that
+game, and the short recording is synced first; plug in before you start
+the game to avoid it.
+
+**The banner blinks for a moment in some scenes.**
+The plugin draws the banner into each frame the game shows. Some games swap
+frames in certain scenes (videos, menus) in a way the plugin cannot see in
+advance, and the banner is put back a moment later. After each banner,
+`log.txt` gets a line starting with `card:`; send it with your report.
+
+**I do not want the chime.**
+Put an empty file named `nosound.txt` in
+`ms0:/SEPLUGINS/pspforxerabora/` and restart the game.
+
 **"Recording" never appears offline.**
 A game records offline only after you have played it once plugged in: that
 session saves the game's watch list on the memory stick. Play it plugged

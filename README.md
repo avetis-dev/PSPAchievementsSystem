@@ -49,7 +49,8 @@ plugins at once will fight over the game.
 ## What you get
 
 - Real RetroAchievements in PSP games, on your own profile.
-- A banner on the PSP at each unlock, with the badge, title and points.
+- A banner on the PSP at each unlock, with the badge, title and points,
+  and a short chime (an empty `nosound.txt` in the plugin folder turns it off).
 - **Offline play:** the PSP records while unplugged, shows the unlock
   banner right away, and the achievements reach your profile when you plug
   it back in. (The instant banner needs the xeRAbora client 2.5.0 or newer.)
@@ -128,8 +129,10 @@ New to this? [docs/WINDOWS.md](docs/WINDOWS.md) walks through every step.
    usual unlock banner shows the moment you earn an achievement, just as
    when you play plugged in. Quit with HOME → Exit when you are done.
 3. **Plug in and start any game.** The PSP sends its recordings to the
-   computer first. The client replays them, about ten times faster than you
-   played, and unlocks what you earned.
+   computer first. The client loads the game you played offline, replays
+   the recording about ten times faster than you played, and unlocks what
+   you earned; then it loads the game you are playing now. The app tells
+   you which game it is syncing.
 
 Good to know: the banner on the go comes from the PSP itself; the real
 unlock still happens at the sync, so that is the date on your profile.
@@ -144,6 +147,7 @@ play and are deleted from the PSP once they reach the computer.
 | LittleBigPlanet | UCUS98744 | Achievements and Rich Presence |
 | Silent Hill: Origins | ULUS10285 | Achievements, online and offline |
 | God of War: Chains of Olympus | UCES00842 | Achievements, including the pointer-based ones |
+| Grand Theft Auto: Liberty City Stories | ULES00151 | Achievements, online and offline |
 
 A game works when RetroAchievements supports your exact version of it.
 The bridge says so in its log right after the game starts.
