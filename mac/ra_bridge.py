@@ -546,7 +546,8 @@ class Bridge:
                 f = t[2].split(" ")
                 total, chunks = int(f[0]), int(f[1])
                 if len(f) >= 6:
-                    log(f"✅ Game found: {' '.join(f[5:])} — {f[2]} achievements, {f[3]} already unlocked.")
+                    g["ra_title"] = " ".join(f[5:])
+                    log(f"✅ Game found: {g['ra_title']} — {f[2]} achievements, {f[3]} already unlocked.")
                 else:
                     log("✅ Game found.")
                 log(f"Watch list from the client: {total} bytes.")
@@ -892,6 +893,8 @@ class Bridge:
         if data is None:
             log(f"❌ {name}: the client could not load the game. Keeping the recording for the next time.")
             return
+        title = self.game.get("ra_title") or h["serial"]
+        notify(APP, tr("sync_game", title=title))
         try:
             entries, nbytes, nodes, _ = parse_watch_file(data)
         except (ValueError, struct.error) as e:
@@ -931,7 +934,7 @@ class Bridge:
             self.on_client_packet(self.client.packets.get())
         got = self.stats["unlocks"] - unlocks_before
         log(f"✅ {name}: done in {time.time() - t0:.0f} s. Achievements from offline play: {got}.")
-        notify(APP, tr("sync_done", n=got), sound=got > 0)
+        notify(APP, tr("sync_done", n=got, title=title), sound=got > 0)
         self._move(path, "done")
 
     def start_game(self):

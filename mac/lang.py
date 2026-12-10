@@ -49,16 +49,22 @@ STRINGS = {
         "ru": "Внимание: {n} адресов вне основной памяти PSP, часть достижений может не работать.",
     },
     "sync_start": {
-        "en": "Syncing offline play: {n} recording(s)...",
-        "pt": "Sincronizando o jogo offline: {n} gravação(ões)...",
-        "es": "Sincronizando el juego sin conexión: {n} grabación(es)...",
-        "ru": "Синхронизирую офлайн-игру: записей {n}...",
+        "en": "First syncing offline play ({n} recording(s)), then loading the current game.",
+        "pt": "Primeiro sincronizando o jogo offline ({n} gravação(ões)), depois carregando o jogo atual.",
+        "es": "Primero sincronizo el juego sin conexión ({n} grabación(es)) y luego cargo el juego actual.",
+        "ru": "Сначала синхронизирую офлайн-игру (записей: {n}), потом загружу текущую.",
+    },
+    "sync_game": {
+        "en": "Syncing offline play: {title}",
+        "pt": "Sincronizando o jogo offline: {title}",
+        "es": "Sincronizando el juego sin conexión: {title}",
+        "ru": "Синхронизирую офлайн-игру: {title}",
     },
     "sync_done": {
-        "en": "Offline play synced: {n} achievement(s).",
-        "pt": "Jogo offline sincronizado: {n} conquista(s).",
-        "es": "Juego sin conexión sincronizado: {n} logro(s).",
-        "ru": "Офлайн-игра синхронизирована: достижений {n}.",
+        "en": "{title}: offline play synced, {n} achievement(s).",
+        "pt": "{title}: jogo offline sincronizado, {n} conquista(s).",
+        "es": "{title}: juego sin conexión sincronizado, {n} logro(s).",
+        "ru": "{title}: офлайн-игра синхронизирована, достижений {n}.",
     },
     # ---- the Windows app's window
     "win_running": {
