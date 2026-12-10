@@ -69,10 +69,10 @@ not part of this release.
 - A USB cable for the PSP.
 - A Windows PC (tested: Windows 10) or a Mac (tested: Intel MacBook Pro
   with macOS Tahoe).
-- The **xeRAbora client** for your system, `xerabora.exe` or
-  `xerabora-macos`, from the
+- The **xeRAbora client**: on Windows, `xerabora.exe` 2.5.0 is already in
+  the zip. On the Mac, get `xerabora-macos` from the
   [xeRAbora releases](https://github.com/hacan359/xerabora/releases)
-  (tested with 2.4.0).
+  (2.5.0 or newer for the offline banner).
 - A [RetroAchievements](https://retroachievements.org) account.
 
 ## Setup
@@ -100,8 +100,8 @@ the PSP. **Stop** turns everything off.
 
 New to this? [docs/WINDOWS.md](docs/WINDOWS.md) walks through every step.
 
-1. Put `xerabora.exe` into the `windows` folder of the zip. Run it once
-   and sign in with your RetroAchievements login on its **SETTINGS** page
+1. `xerabora.exe` (the xeRAbora client) is already in the `windows`
+   folder of the zip. Run it once and sign in with your RetroAchievements login on its **SETTINGS** page
    (the app's **xeRAbora page** button opens it later).
 2. **Install the PSP's USB driver, once.** Download
    [Zadig](https://zadig.akeo.ie). Plug in the PSP and start a game: the

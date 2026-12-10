@@ -9,11 +9,14 @@ PC and a [RetroAchievements](https://retroachievements.org) account.
 ## 1. Download
 
 1. From the [latest release](../../../releases/latest), download
-   **`PSP-for-xeRAbora-<version>-Windows.zip`**.
-2. From the [xeRAbora releases](https://github.com/hacan359/xerabora/releases),
-   download **`xerabora.exe`**, the xeRAbora client for Windows.
-3. Unzip PSP for xeRAbora somewhere you will find it again, for example
-   in `Documents`. Then move `xerabora.exe` into its `windows` folder.
+   **`PSP-for-xeRAbora-<version>-Windows.zip`**. It already holds
+   **`xerabora.exe`** 2.5.0, the xeRAbora client for Windows by hacan359.
+2. Unzip it somewhere you will find it again, for example in
+   `Documents`.
+
+A newer `xerabora.exe` from the
+[xeRAbora releases](https://github.com/hacan359/xerabora/releases) can
+simply replace the one in the `windows` folder.
 
 The `windows` folder now holds `PSP for xeRAbora.exe`,
 `usbhostfs_pc.exe`, `cygwin1.dll`, `app.ico` and `xerabora.exe`. Keep them
