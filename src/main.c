@@ -545,6 +545,7 @@ static void offline_cards_stop(void)
 static char s_set_hash[33];
 static volatile int s_set_pending, s_set_busy;
 static volatile uint32_t s_set_done;   /* bytes copied, reported with SETK */
+static volatile int s_set_step, s_set_rc;  /* where a failed copy stopped, and the error */
 
 void agent_on_set_ready(const char* hash)
 {
@@ -565,16 +566,25 @@ static int set_copy_thread(SceSize args, void* argp)
   (void)args; (void)argp;
   sprintf(src, "host0:/sets/%s.set", s_set_hash);
   sprintf(dst, SET_DIR "/%s.set", s_set_hash);
+  s_set_step = s_set_rc = 0;
   buf = (uint8_t*)rec_alloc(16 * 1024);
   in = sceIoOpen(src, PSP_O_RDONLY, 0);
   /* straight over the old file: a copy cut short fails the size check when the
      cards start, and the next connection writes it again */
-  out = buf && in >= 0 ? sceIoOpen(dst, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777) : -1;
+  out = -1;
+  if (!buf)
+    s_set_step = 1;                          /* no memory for the copy buffer */
+  else if (in < 0)
+    s_set_step = 2, s_set_rc = in;           /* the computer's file did not open */
+  else if ((out = sceIoOpen(dst, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777)) < 0)
+    s_set_step = 3, s_set_rc = out;          /* the memory stick file did not open */
   if (out < 0) {
     ok = 0;
   } else {
     while ((n = sceIoRead(in, buf, 16 * 1024)) > 0) {
-      if (sceIoWrite(out, buf, n) != n) {
+      int w = sceIoWrite(out, buf, n);
+      if (w != n) {
+        s_set_step = 4, s_set_rc = w;        /* writing to the memory stick failed */
         ok = 0;
         break;
       }
@@ -587,7 +597,10 @@ static int set_copy_thread(SceSize args, void* argp)
     sceIoClose(in);
   if (buf)
     rec_free(buf);
-  ok = ok && copied >= OFFACH_HEADER;
+  if (ok && n < 0)
+    s_set_step = 5, s_set_rc = n, ok = 0;    /* reading from the computer failed */
+  if (ok && copied < OFFACH_HEADER)
+    s_set_step = 6, s_set_rc = (int)copied, ok = 0;
   if (ok) {
     /* the new set already knows what was unlocked: start the shown list over */
     sprintf(dst, SET_DIR "/%s.shown", s_set_hash);
@@ -614,7 +627,7 @@ static void set_sync_step(void)
   if (!s_set_busy && s_set_done) {
     char msg[48];
     if (s_set_done == 0xFFFFFFFFu)
-      sprintf(msg, "failed");
+      sprintf(msg, "failed at step %d, error 0x%08X", s_set_step, (unsigned)s_set_rc);
     else
       sprintf(msg, "%u bytes", (unsigned)s_set_done);
     agent_send("SETK", msg, (uint32_t)strlen(msg));

@@ -147,7 +147,9 @@ class App:
 
         kill("usbhostfs_pc.exe")    # a leftover from an earlier run holds the PSP
         log = open(os.path.join(LOGS, "usbhostfs.log"), "w")
-        self.usb = subprocess.Popen([usb, HOST0], cwd=HERE, stdout=log, stderr=subprocess.STDOUT,
+        # "host0", relative to cwd: usbhostfs_pc is a Cygwin program and does not
+        # understand a Windows path such as C:\\...\\host0 (it would glue it to its cwd)
+        self.usb = subprocess.Popen([usb, "host0"], cwd=HERE, stdout=log, stderr=subprocess.STDOUT,
                                     stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
         self.procs.append(self.usb)
 
