@@ -1,0 +1,67 @@
+/*
+ * offline_ach.h - achievement checks on the PSP itself, for offline play.
+ *
+ * Only for the card: while the PSP records offline, it runs the set's rules
+ * (rcheevos, the same library the xeRAbora client uses) on the same memory it
+ * records, and shows "unlocked" the moment a rule fires. Nothing is sent to
+ * RetroAchievements from here: the client unlocks officially when it replays
+ * the recording at home.
+ *
+ * The set comes from the xeRAbora client (2.5.0+, command RAD1) through the
+ * bridge, as a ".set" file kept on the memory stick, never published:
+ *
+ *   header  52 bytes: "RAS1", u32 count, u32 records_bytes, u32 badges_offset,
+ *                     char hash[32], u32 created (unix time)
+ *   records count x { u32 id, u16 points, u8 flags, u8 pad, u16 badge_index_plus1,
+ *                     u16 title_len, u16 desc_len, u16 memaddr_len,
+ *                     title\0 desc\0 memaddr\0 }      (lengths include the \0)
+ *   badges  48x48 RGB888 each (6912 bytes), from badges_offset, by badge index
+ *
+ * flags bit 0: already unlocked on the player's profile (not checked here).
+ * All numbers little-endian.
+ */
+#ifndef OFFLINE_ACH_H
+#define OFFLINE_ACH_H
+
+#include <stdint.h>
+
+#define OFFACH_HEADER 52
+#define OFFACH_BADGE_BYTES (48 * 48 * 3)
+#define OFFACH_FLAG_UNLOCKED 1
+
+typedef struct offach_info {
+  uint32_t id;
+  uint32_t points;
+  int badge_index;          /* -1: no badge */
+  const char* title;
+  const char* desc;
+} offach_info;
+
+/* Memory for the rules: supplied by the platform (rcheevos also uses
+ * malloc/free while it parses; the platform provides those too). */
+void* offach_alloc(uint32_t size);
+void  offach_free(void* p);
+
+/* Reads the whole header+records part of a .set file (not the badges).
+ * skip: ids not to check (already shown offline), n_skip of them.
+ * Returns the number of rules now checked each frame, or -1 on a bad file. */
+int offach_load(const uint8_t* data, uint32_t len, const uint32_t* skip, int n_skip);
+
+/* Badges start here in the file (from the header). */
+uint32_t offach_badges_offset(void);
+
+/* Runs every rule once on the current memory (call once per frame, after the
+ * frame's memory is final). For each rule that fires: on_unlock(info). */
+typedef void (*offach_unlock_fn)(const offach_info* info);
+void offach_frame(offach_unlock_fn on_unlock);
+
+/* Rules being checked right now. */
+int offach_active(void);
+
+/* Frees everything offach_load took. */
+void offach_unload(void);
+
+/* Supplied by the platform: reads memory at an RA address (as agent_mem_read). */
+int agent_mem_read(uint32_t ra_addr, uint8_t* dst, uint32_t n);
+
+#endif /* OFFLINE_ACH_H */

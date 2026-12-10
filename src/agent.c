@@ -256,6 +256,12 @@ static void on_frame(const char* tag, const uint8_t* p, uint32_t len)
     }
   } else if (memcmp(tag, "PING", 4) == 0) {
     agent_send("PONG", p, len);
+  } else if (memcmp(tag, "SETR", 4) == 0) {
+    char hash[33];
+    uint32_t n = len < 32 ? len : 32;
+    memcpy(hash, p, n);
+    hash[n] = '\0';
+    agent_on_set_ready(hash);
   }
 }
 

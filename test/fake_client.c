@@ -130,6 +130,25 @@ int main(int argc, char** argv)
       hdr = snprintf(r, sizeof(r), "RAC1 %d %d ", idx, take);
       memcpy(r + hdr, g_file + idx * XERABORA_CHUNK, (size_t)take);
       reply(s, &from, r, hdr + take);
+    } else if (strncmp(pkt, "RAD1 ", 5) == 0) {
+      /* xeRAbora 2.5.0: the set as JSON, in 896-byte pieces, padded to 64 */
+      static const char set[] =
+        "{\"Success\":true,\"GameId\":1,\"Title\":\"LittleBigPlanet\",\"Sets\":[{\"Achievements\":["
+        "{\"ID\":123456,\"Title\":\"Fake one\",\"Description\":\"from the fake client\",\"Points\":10,"
+        "\"Flags\":3,\"MemAddr\":\"0xX1000000=0\",\"BadgeName\":\"00000\"},"
+        "{\"ID\":101000001,\"Title\":\"Warning\",\"Description\":\"server notice\",\"Points\":0,"
+        "\"Flags\":3,\"MemAddr\":\"0xX1000000=0\",\"BadgeName\":\"00000\"}]}]}";
+      char r[1024], hash[64];
+      int idx, hdr, take, total = (int)sizeof(set) - 1;
+      sscanf(pkt + 5, "%63s %d", hash, &idx);
+      take = total - idx * 896;
+      if (take > 896) take = 896;
+      if (take < 0) continue;
+      hdr = snprintf(r, sizeof(r), "RAE1 %d %d %d ", idx, take, total);
+      memcpy(r + hdr, set + idx * 896, (size_t)take);
+      hdr += take;
+      while (hdr % 64) r[hdr++] = 0;
+      reply(s, &from, r, hdr);
     } else if (strncmp(pkt, "RA15", 4) == 0) {
       int complete = snapshot_feed(pkt, (size_t)n) == 1;
       if (complete && g_big) {

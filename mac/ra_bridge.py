@@ -710,6 +710,32 @@ class Bridge:
             self.last_rai = now
             self.client.send(f"RAI1 {self.game['serial']} {self.game['hash']}")
 
+    def sync_set(self, game):
+        """Gets the set from the client and hands it to the PSP for offline cards."""
+        data = fetch_set(self.client.addr, game["hash"])
+        if data is None:
+            log("Offline cards: the client does not offer the achievement set "
+                "(xeRAbora 2.5.0 or newer is needed). Offline play still works; cards show after sync.")
+            return
+        try:
+            achs = set_achievements(json.loads(data))
+        except ValueError as e:
+            log(f"Offline cards: the set from the client is unreadable ({e}).")
+            return
+        refresh_cache()
+        unlocked = {aid for aid, a in ACH_CACHE.items() if a.get("state") == 2}
+        blob = build_set_file(game["hash"], achs, unlocked)
+        folder = os.path.join(os.path.dirname(RECORDINGS_DIR), "sets")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, game["hash"] + ".set")
+        with open(path + ".part", "wb") as f:
+            f.write(blob)
+        os.replace(path + ".part", path)
+        left = sum(1 for a in achs if int(a["ID"]) not in unlocked)
+        log(f"Offline cards: set ready, {len(achs)} achievements ({left} still to earn), {len(blob) // 1024} KB. Sending to the PSP...")
+        if self.usb.alive and (self.game or {}).get("hash") == game["hash"]:
+            self.usb.send("SETR", game["hash"].encode("ascii"))
+
     def notify_psp(self, ach_id, points, info):
         """Badge first (if it can be fetched), then the notice itself."""
         rgb = badge_pixels(info.get("badge"))
@@ -782,6 +808,8 @@ class Bridge:
                     self.usb.send("STOP")  # PSP streams a list we did not give it: start over
             elif tag in ("WLAK", "WLOK", "WLER") and self.wl_waiting is not None:
                 self.wl_waiting.put((tag, p))
+            elif tag == "SETK":
+                log(f"✅ Offline cards: the PSP saved the set ({p.decode('ascii', 'replace')}).")
 
             if TEST_FILE and os.path.exists(TEST_FILE):
                 try:
@@ -947,8 +975,106 @@ class Bridge:
                 else:
                     log(f"⚠️  Could not get the achievement titles from the client: {LAST_STATE_ERROR}")
                 notify(APP, tr("game_ready", title=self.game['title']))
+                threading.Thread(target=self.sync_set, args=(dict(self.game),), daemon=True).start()
         self.busy = True
         threading.Thread(target=work, daemon=True).start()
+
+# ---- the achievement set for offline cards (xeRAbora client 2.5.0+, RAD1/RAE1)
+
+SET_CHUNK = 896
+WARNING_ID = 101000000      # ids above this are notices the server adds, not achievements
+
+
+def fetch_set(client_addr, game_hash, tries=4):
+    """The set as the client got it from RetroAchievements (JSON bytes), or None
+    when the client does not offer it (older than 2.5.0, or still loading)."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.settimeout(1.0)
+    port = sock.getsockname()[1]
+
+    def chunk(i):
+        for _ in range(tries):
+            sock.sendto(f"RAD1 {game_hash} {i} 127.0.0.1 {port}".encode(), client_addr)
+            end = time.time() + 1.0
+            while time.time() < end:
+                try:
+                    d, _ = sock.recvfrom(4096)
+                except socket.timeout:
+                    break
+                p = d.split(b" ", 4)
+                if len(p) == 5 and p[0] == b"RAE1" and int(p[1]) == i:
+                    return int(p[3]), p[4][:int(p[2])]
+        return None
+
+    try:
+        first = chunk(0)
+        if first is None:
+            return None
+        total, data = first
+        for i in range(1, (total + SET_CHUNK - 1) // SET_CHUNK):
+            c = chunk(i)
+            if c is None:
+                return None
+            data += c[1]
+        return data[:total] if len(data) >= total else None
+    finally:
+        sock.close()
+
+
+def set_achievements(game):
+    """Achievement records from the server's JSON (new "Sets" form or old "PatchData")."""
+    out = []
+    sets = game.get("Sets")
+    if sets is None and isinstance(game.get("PatchData"), dict):
+        sets = [game["PatchData"]]
+    for st in sets or []:
+        for a in st.get("Achievements") or []:
+            try:
+                aid = int(a.get("ID", 0))
+            except (TypeError, ValueError):
+                continue
+            if aid <= 0 or aid > WARNING_ID:
+                continue
+            if a.get("Flags") not in (None, 3):       # 3 = core; unofficial ones stay off
+                continue
+            if not a.get("MemAddr"):
+                continue
+            out.append(a)
+    return out
+
+
+def build_set_file(game_hash, achs, unlocked, badge_fn=badge_pixels):
+    """The .set file the PSP reads (format: src/offline_ach.h)."""
+    records, badges = b"", []
+    for a in achs:
+        aid = int(a["ID"])
+        done = aid in unlocked
+        rgb = None if done else badge_fn(a.get("BadgeName"))
+        badge = 0
+        if rgb is not None and len(rgb) == BADGE_SIZE * BADGE_SIZE * 3:
+            badges.append(rgb)
+            badge = len(badges)
+        t = (a.get("Title") or "").encode("utf-8")[:200] + b"\0"
+        d = (a.get("Description") or "").encode("utf-8")[:300] + b"\0"
+        m = a["MemAddr"].encode("ascii", "replace") + b"\0"
+        if len(m) > 65535:
+            continue
+        records += struct.pack("<IHBBHHHH", aid, int(a.get("Points") or 0) & 0xFFFF,
+                               1 if done else 0, 0, badge, len(t), len(d), len(m)) + t + d + m
+    n = sum(1 for _ in _iter_records(records))
+    head = b"RAS1" + struct.pack("<III", n, len(records), 52 + len(records))
+    head += game_hash.encode("ascii")[:32].ljust(32, b"0") + struct.pack("<I", int(time.time()))
+    return head + records + b"".join(badges)
+
+
+def _iter_records(records):
+    pos = 0
+    while pos + 16 <= len(records):
+        tl, dl, ml = struct.unpack_from("<HHH", records, pos + 10)
+        yield pos
+        pos += 16 + tl + dl + ml
+
 
 
 CURRENT = None

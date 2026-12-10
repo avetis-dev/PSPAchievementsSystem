@@ -1,8 +1,13 @@
 TARGET = pspforxerabora
-OBJS   = src/main.o src/agent.o src/record.o src/notice.o src/font_data.o src/usb_link.o src/ra_hash.o src/md5.o
+RC     = third_party/rcheevos
+OBJS   = src/main.o src/agent.o src/record.o src/notice.o src/font_data.o src/usb_link.o src/ra_hash.o src/md5.o \
+         src/offline_ach.o src/psp_libc.o \
+         $(RC)/src/rcheevos/alloc.o $(RC)/src/rcheevos/condition.o $(RC)/src/rcheevos/condset.o \
+         $(RC)/src/rcheevos/memref.o $(RC)/src/rcheevos/operand.o $(RC)/src/rcheevos/trigger.o \
+         $(RC)/src/rcheevos/value.o $(RC)/src/rc_util.o
 
-INCDIR =
-CFLAGS = -Os -G0 -Wall -fno-pic -fno-builtin -DRA_PSP
+INCDIR = $(RC)/include $(RC)/src
+CFLAGS = -Os -G0 -Wall -fno-pic -fno-builtin -DRA_PSP -DNDEBUG
 ASFLAGS = $(CFLAGS)
 
 BUILD_PRX = 1
@@ -10,7 +15,7 @@ USE_KERNEL_LIBS = 1
 PSP_FW_VERSION = 660
 
 LIBDIR =
-LIBS = -lpsprtc -lpspsystemctrl_kernel -lpsploadcore_kernel_660 -lpspmodulemgr_kernel_660 -lpspsysmem_kernel_660 -lpspusb -lpspdisplay -lpspinit_kernel_660 -lpspsysclib_kernel_660 -lpspthreadman_kernel_660
+LIBS = -lm -lgcc -lpsprtc -lpspsystemctrl_kernel -lpsploadcore_kernel_660 -lpspmodulemgr_kernel_660 -lpspsysmem_kernel_660 -lpspusb -lpspdisplay -lpspinit_kernel_660 -lpspsysclib_kernel_660 -lpspthreadman_kernel_660 -lgcc
 LDFLAGS = -nostartfiles
 
 # The PC test needs no PSP toolchain
@@ -23,6 +28,11 @@ endif
 RCHEEVOS ?= ../rcheevos
 .PHONY: test
 test:
+	gcc -O1 -Wall -I src -I $(RC)/include -I $(RC)/src test/test_offline_ach.c src/offline_ach.c \
+	  $(RC)/src/rcheevos/alloc.c $(RC)/src/rcheevos/condition.c $(RC)/src/rcheevos/condset.c \
+	  $(RC)/src/rcheevos/memref.c $(RC)/src/rcheevos/operand.c $(RC)/src/rcheevos/trigger.c \
+	  $(RC)/src/rcheevos/value.c $(RC)/src/rc_util.c -lm -o test_offline_ach
+	python3 test/test_offline_ach.py ./test_offline_ach
 	gcc -O1 -w -DRC_HASH_NO_ENCRYPTED -I $(RCHEEVOS)/include -I $(RCHEEVOS)/src -I $(RCHEEVOS)/src/hash \
 	  -I $(RCHEEVOS)/test/hash -I $(RCHEEVOS)/test test/test_hash.c src/ra_hash.c src/md5.c \
 	  $(RCHEEVOS)/test/hash/hash_data.c \

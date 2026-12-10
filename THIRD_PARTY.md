@@ -6,7 +6,7 @@ projects, and thanks every one of them.
 | Project | What we use | License |
 |---|---|---|
 | [xeRAbora](https://github.com/hacan359/xerabora) by hacan359 | The client that talks to RetroAchievements, and its console protocol. The PSP speaks it; nothing works without it. | see its repository |
-| [rcheevos](https://github.com/RetroAchievements/rcheevos) | The PSP hash (our `src/ra_hash.c` follows `rc_hash_psp`) and the MD5 code in `src/md5.c`, which rcheevos ships from Aladdin Enterprises | MIT; MD5: zlib-style (header of `src/md5.c`) |
+| [rcheevos](https://github.com/RetroAchievements/rcheevos) | The PSP hash (our `src/ra_hash.c` follows `rc_hash_psp`), the MD5 code in `src/md5.c` (from Aladdin Enterprises), and the rule checks for offline cards: the trigger files in `third_party/rcheevos`, at the same commit as the xeRAbora client | MIT; MD5: zlib-style (header of `src/md5.c`) |
 | [PSPLINK](https://github.com/pspdev/psplinkusb) | `usbhostfs.prx` on the PSP and `usbhostfs_pc` on the computer: the USB link | BSD, see `third_party/psplink/LICENSE` and `mac/usbhostfs_pc/LICENSE_PSPLINK` |
 | [libusb](https://libusb.info) | USB access for `usbhostfs_pc`; the source ships as `mac/libusb-1.0.30.tar.bz2`, built on your Mac and, for Windows, by `win/build_usbhostfs.sh` (rebuild it with your own libusb the same way) | LGPL 2.1 |
 | [Cygwin](https://cygwin.com) | `cygwin1.dll`, which runs `usbhostfs_pc.exe` on Windows; source at cygwin.com | LGPL 3 |

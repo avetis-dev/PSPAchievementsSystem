@@ -1,0 +1,8 @@
+rcheevos files used for offline cards (the same rcheevos the xeRAbora client
+builds with). Source: https://github.com/RetroAchievements/rcheevos
+Commit: 1433173220a7eaede6a9ed7a18e94117be1821e0
+Only the trigger evaluation is used: alloc, condition, condset, memref,
+operand, trigger, value, rc_util.
+
+Local change: value.c tests digits with a range check instead of isdigit()
+(the plugin links no C library ctype table).

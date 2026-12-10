@@ -136,3 +136,24 @@ client already has. In the bridge that logic is ~400 lines of Python.
 |---|---|---|---|
 | LittleBigPlanet | UCUS98744 | 21 addresses, 14 nodes, 148 B/frame | Lookin' Snazzy, Hello World! unlocked; Rich Presence works |
 | Silent Hill: Origins | ULUS10285 | 84 addresses, 7 nodes, 224 B/frame | unlocks; 59 fps, 0 % skipped |
+
+
+## Offline cards (xeRAbora client 2.5.0+)
+
+The client hands out the game's set with `RAD1 <hash> <index> <ip> <port>`,
+answered by `RAE1 <index> <length> <total> <data>` in 896-byte pieces: the
+server's JSON, byte for byte. Once a game streams, the bridge fetches it,
+keeps the core achievements (no ids above 101000000, which are server
+notices), marks the ones already unlocked, downloads the badges and writes
+`host0/sets/<hash>.set` (format in `src/offline_ach.h`). Then it sends
+`SETR <hash>`; the PSP copies the file to
+`ms0:/SEPLUGINS/pspforxerabora/sets/` in a low-priority thread and answers
+`SETK`.
+
+While recording offline, the plugin parses each rule with rcheevos (the
+trigger files only, same commit as the client) into a kernel heap and runs
+them every frame on the memory it records. A rule that fires shows an
+"UNLOCKED OFFLINE" card and goes into `<hash>.shown`, so it does not show
+twice before the next sync. Only the card comes from the PSP: the client
+still unlocks from the replayed recording. The set stays on the player's
+computer and memory stick; it is never published.

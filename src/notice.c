@@ -101,6 +101,17 @@ void notice_push(uint32_t id, uint32_t points, const char* title, const char* de
     s_frames_left = SHOW_FRAMES;
 }
 
+void notice_push_label(uint32_t id, uint32_t points, const char* label, const char* title, const char* desc)
+{
+  struct notice* n;
+  int before = s_count;
+  notice_push(id, points, title, desc);
+  if (s_count == before)
+    return;
+  n = &s_queue[(s_head + s_count - 1) % QUEUE_MAX];
+  copy_ascii(n->label, label, sizeof(n->label));
+}
+
 void notice_push_info(const char* label, const char* title, const char* desc)
 {
   struct notice* n;

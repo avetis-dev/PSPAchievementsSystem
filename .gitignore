@@ -20,3 +20,4 @@ mac/host0/
 mac/xerabora-macos
 __pycache__/
 .DS_Store
+test_offline_ach

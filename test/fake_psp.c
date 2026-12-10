@@ -49,6 +49,13 @@ void agent_on_unlock(uint32_t id, uint32_t points, const char* title, const char
           title, desc, agent_badge(id) ? "yes" : "no");
 }
 
+/* SETR: the set is on the computer; a real PSP copies it from host0:/sets */
+void agent_on_set_ready(const char* hash)
+{
+  fprintf(stderr, "[fake psp] SET READY: %s\n", hash);
+  agent_send("SETK", "fake", 4);
+}
+
 static uint32_t now_us(void)
 {
   struct timeval tv;

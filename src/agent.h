@@ -43,6 +43,10 @@ int  agent_send(const char tag[4], const void* payload, uint32_t len);
 /* An achievement was unlocked (UNLK from the Mac). title/desc may be "". */
 void agent_on_unlock(uint32_t id, uint32_t points, const char* title, const char* desc);
 
+/* The bridge put this game's achievement set on the computer
+ * (host0:/sets/<hash>.set), for offline cards (SETR). */
+void agent_on_set_ready(const char* hash);
+
 /* 48x48 RGB888 badge of achievement id, if the Mac sent it; else 0. */
 const uint8_t* agent_badge(uint32_t id);
 

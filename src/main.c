@@ -31,10 +31,12 @@
 #include "agent.h"
 #include "notice.h"
 #include "record.h"
+#include "offline_ach.h"
+#include "psp_libc.h"
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.0.0"
+#define VERSION_STR "1.1.0-beta1"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -139,8 +141,13 @@ int agent_send(const char tag[4], const void* payload, uint32_t len)
   return rc;
 }
 
+static uint8_t s_off_badge[OFFACH_BADGE_BYTES];
+static uint32_t s_off_badge_id;
+
 const uint8_t* notice_badge(uint32_t id)
 {
+  if (id && id == s_off_badge_id)
+    return s_off_badge;
   return agent_badge(id);
 }
 
@@ -242,6 +249,7 @@ static void identify_game(void)
 #define RA_DIR    "ms0:/SEPLUGINS/pspforxerabora"
 #define LIST_DIR  RA_DIR "/lists"
 #define REC_DIR   RA_DIR "/rec"
+#define SET_DIR   RA_DIR "/sets"
 #define WL_MAGIC  0x43574152u /* "RAWC": cached watch list */
 #define OFFLINE_GRACE_US (5 * 1000 * 1000)
 
@@ -253,6 +261,7 @@ static void make_dirs(void)
   sceIoMkdir(RA_DIR, 0777);
   sceIoMkdir(LIST_DIR, 0777);
   sceIoMkdir(REC_DIR, 0777);
+  sceIoMkdir(SET_DIR, 0777);
 }
 
 static void list_path(char* out)
@@ -399,6 +408,222 @@ static int connector_thread(SceSize args, void* argp)
 }
 
 /* Records until the Mac connects. Returns 0 if there is no cached list. */
+
+/* ---- offline cards: the set's rules, checked on the PSP while it records ---- */
+
+#define SHOWN_MAX 512
+static char s_set_path[96];
+static uint32_t s_cards_frames, s_cards_us, s_cards_max_us;
+
+void* offach_alloc(uint32_t size) { return malloc(size); }
+void offach_free(void* p) { free(p); }
+
+static void shown_path(char* out)
+{
+  sprintf(out, SET_DIR "/%s.shown", s_hash);
+}
+
+static void on_offline_unlock(const offach_info* a)
+{
+  SceUID fd;
+  char path[96];
+
+  if (a->badge_index >= 0) {
+    fd = sceIoOpen(s_set_path, PSP_O_RDONLY, 0);
+    if (fd >= 0) {
+      if (sceIoLseek32(fd, (int)(offach_badges_offset() + (uint32_t)a->badge_index * OFFACH_BADGE_BYTES), PSP_SEEK_SET) >= 0 &&
+          sceIoRead(fd, s_off_badge, OFFACH_BADGE_BYTES) == OFFACH_BADGE_BYTES)
+        s_off_badge_id = a->id;
+      sceIoClose(fd);
+    }
+  }
+  notice_push_label(a->id, a->points, "UNLOCKED OFFLINE", a->title, a->desc);
+
+  /* remember it, so the card does not show again before the next sync */
+  shown_path(path);
+  fd = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
+  if (fd >= 0) {
+    sceIoWrite(fd, &a->id, 4);
+    sceIoClose(fd);
+  }
+  sprintf(s_line, "offline card: id %u, %u points, %s\r\n", (unsigned)a->id, (unsigned)a->points, a->title);
+  log_str(s_line);
+}
+
+/* Loads this game's set if the bridge ever sent it. Rules now checked, or 0. */
+static int offline_cards_start(void)
+{
+  uint8_t head[OFFACH_HEADER];
+  uint32_t total, heap;
+  uint32_t* shown = 0;
+  int n_shown = 0, n;
+  uint8_t* buf;
+  SceUID fd;
+  char path[96];
+
+  s_cards_frames = s_cards_us = s_cards_max_us = 0;
+  sprintf(s_set_path, SET_DIR "/%s.set", s_hash);
+  fd = sceIoOpen(s_set_path, PSP_O_RDONLY, 0);
+  if (fd < 0) {
+    log_str("offline cards: no set for this game yet (play it once connected, with xeRAbora 2.5.0+)\r\n");
+    return 0;
+  }
+  if (sceIoRead(fd, head, OFFACH_HEADER) != OFFACH_HEADER || memcmp(head, "RAS1", 4) != 0) {
+    sceIoClose(fd);
+    return 0;
+  }
+  total = OFFACH_HEADER + (head[8] | head[9] << 8 | head[10] << 16 | (uint32_t)head[11] << 24);
+
+  heap = heap_open();
+  if (!heap) {
+    sceIoClose(fd);
+    log_str("offline cards: no memory for the rules\r\n");
+    return 0;
+  }
+  buf = (uint8_t*)malloc(total);
+  if (!buf || sceIoLseek32(fd, 0, PSP_SEEK_SET) < 0 || sceIoRead(fd, buf, total) != (int)total) {
+    sceIoClose(fd);
+    free(buf);
+    heap_close();
+    log_str("offline cards: the set file is unreadable\r\n");
+    return 0;
+  }
+  sceIoClose(fd);
+
+  shown_path(path);
+  fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+  if (fd >= 0) {
+    shown = (uint32_t*)malloc(SHOWN_MAX * 4);
+    if (shown) {
+      int got = sceIoRead(fd, shown, SHOWN_MAX * 4);
+      n_shown = got > 0 ? got / 4 : 0;
+    }
+    sceIoClose(fd);
+  }
+
+  n = offach_load(buf, total, shown, n_shown);
+  free(shown);
+  free(buf);
+  sprintf(s_line, "offline cards: %d rules checked each frame (%u already shown), heap %u KB\r\n",
+          n, (unsigned)n_shown, (unsigned)(heap / 1024));
+  log_str(s_line);
+  if (n <= 0) {
+    offach_unload();
+    heap_close();
+    return 0;
+  }
+  return n;
+}
+
+static void offline_cards_frame(void)
+{
+  uint32_t t0, dt;
+  if (!offach_active())
+    return;
+  t0 = clock_us();
+  offach_frame(on_offline_unlock);
+  dt = clock_us() - t0;
+  s_cards_frames++;
+  s_cards_us += dt;
+  if (dt > s_cards_max_us)
+    s_cards_max_us = dt;
+}
+
+static void offline_cards_stop(void)
+{
+  if (s_cards_frames) {
+    sprintf(s_line, "offline cards: %u frames, %u us per frame on average, %u us at most\r\n",
+            (unsigned)s_cards_frames, (unsigned)(s_cards_us / s_cards_frames), (unsigned)s_cards_max_us);
+    log_str(s_line);
+  }
+  offach_unload();
+  heap_close();
+}
+
+/* ---- the set, from the computer (host0:/sets) to the memory stick ---- */
+
+static char s_set_hash[33];
+static volatile int s_set_pending, s_set_busy;
+static volatile uint32_t s_set_done;   /* bytes copied, reported with SETK */
+
+void agent_on_set_ready(const char* hash)
+{
+  if (strlen(hash) != 32 || s_set_busy)
+    return;
+  strcpy(s_set_hash, hash);
+  s_set_pending = 1;
+}
+
+static int set_copy_thread(SceSize args, void* argp)
+{
+  char src[96], dst[96];
+  uint8_t* buf;
+  SceUID in, out;
+  uint32_t copied = 0;
+  int n, ok = 1;
+
+  (void)args; (void)argp;
+  sprintf(src, "host0:/sets/%s.set", s_set_hash);
+  sprintf(dst, SET_DIR "/%s.set", s_set_hash);
+  buf = (uint8_t*)rec_alloc(16 * 1024);
+  in = sceIoOpen(src, PSP_O_RDONLY, 0);
+  /* straight over the old file: a copy cut short fails the size check when the
+     cards start, and the next connection writes it again */
+  out = buf && in >= 0 ? sceIoOpen(dst, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777) : -1;
+  if (out < 0) {
+    ok = 0;
+  } else {
+    while ((n = sceIoRead(in, buf, 16 * 1024)) > 0) {
+      if (sceIoWrite(out, buf, n) != n) {
+        ok = 0;
+        break;
+      }
+      copied += n;
+      sceKernelDelayThread(1000);   /* let the game breathe */
+    }
+    sceIoClose(out);
+  }
+  if (in >= 0)
+    sceIoClose(in);
+  if (buf)
+    rec_free(buf);
+  ok = ok && copied >= OFFACH_HEADER;
+  if (ok) {
+    /* the new set already knows what was unlocked: start the shown list over */
+    sprintf(dst, SET_DIR "/%s.shown", s_set_hash);
+    sceIoRemove(dst);
+  }
+  s_set_done = ok ? copied : 0xFFFFFFFFu;
+  s_set_busy = 0;
+  return sceKernelExitDeleteThread(0);
+}
+
+/* called by the session loop each frame: start a copy, report a finished one */
+static void set_sync_step(void)
+{
+  if (s_set_pending && !s_set_busy) {
+    SceUID t;
+    s_set_pending = 0;
+    make_dirs();
+    s_set_busy = 1;
+    s_set_done = 0;
+    t = sceKernelCreateThread("PSPforxeRAboraSet", set_copy_thread, 0x60, 0x2000, 0, NULL);
+    if (t < 0 || sceKernelStartThread(t, 0, NULL) < 0)
+      s_set_busy = 0;
+  }
+  if (!s_set_busy && s_set_done) {
+    char msg[48];
+    if (s_set_done == 0xFFFFFFFFu)
+      sprintf(msg, "failed");
+    else
+      sprintf(msg, "%u bytes", (unsigned)s_set_done);
+    agent_send("SETK", msg, (uint32_t)strlen(msg));
+    sprintf(s_line, "offline cards: set %s\r\n", msg);
+    log_str(s_line);
+    s_set_done = 0;
+  }
+}
+
 static int record_offline(SceUID thid)
 {
   ScePspDateTime now;
@@ -436,8 +661,12 @@ static int record_offline(SceUID thid)
   }
   log_line("offline: recording to ", s_rec_path);
   log_flush();
-  notice_push_info("RETROACHIEVEMENTS - OFFLINE", "Recording for RetroAchievements",
-                   "Achievements unlock when you connect to your Mac");
+  if (offline_cards_start() > 0)
+    notice_push_info("RETROACHIEVEMENTS - OFFLINE", "Recording for RetroAchievements",
+                     "Cards show now; achievements unlock when you connect");
+  else
+    notice_push_info("RETROACHIEVEMENTS - OFFLINE", "Recording for RetroAchievements",
+                     "Achievements unlock when you connect to your computer");
 
   sceKernelChangeThreadPriority(thid, PRIO_STREAM);
   while (!s_connected) {
@@ -446,12 +675,14 @@ static int record_offline(SceUID thid)
     vc = (unsigned)sceDisplayGetVcount();
     agent_capture(vc, clock_us, 0);
     rec_frame(agent_captured_values(), last_vc ? vc - last_vc : 0, clock_us());
+    offline_cards_frame();
     last_vc = vc;
     notice_draw();
     rec_tick(clock_us());
   }
   sceKernelChangeThreadPriority(thid, PRIO_NORMAL);
 
+  offline_cards_stop();
   rec_stop();
   while (!rec_finish_step())
     sceKernelDelayThread(20 * 1000);
@@ -555,6 +786,7 @@ static void session(SceUID thid)
 
   for (;;) {
     poll_rx();
+    set_sync_step();
     if (s_log_len > 0)
       log_flush(); /* e.g. an unlock line from agent_on_unlock() */
 
@@ -667,7 +899,7 @@ static int agent_thread(SceSize args, void* argp)
 
 int module_start(SceSize args, void* argp)
 {
-  SceUID th = sceKernelCreateThread("RAAgent", agent_thread, PRIO_NORMAL, 0x4000, 0, NULL);
+  SceUID th = sceKernelCreateThread("RAAgent", agent_thread, PRIO_NORMAL, 0x8000, 0, NULL);
   if (th >= 0)
     sceKernelStartThread(th, args, argp);
   return 0;
