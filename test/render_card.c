@@ -41,7 +41,10 @@ int main(int argc, char** argv)
   f = fopen(argv[3], "rb");
   if (f) { s_have_badge = fread(s_badge, 1, sizeof(s_badge), f) == sizeof(s_badge); fclose(f); }
 
-  notice_push(1, (uint32_t)atoi(argv[6]), argv[4], argv[5]);
+  if (argc > 7)
+    notice_push_label(1, (uint32_t)atoi(argv[6]), argv[7], argv[4], argv[5]);
+  else
+    notice_push(1, (uint32_t)atoi(argv[6]), argv[4], argv[5]);
   for (i = 0; i < 40; i++) notice_draw(); /* a moment into the card's life */
 
   f = fopen(argv[2], "wb");

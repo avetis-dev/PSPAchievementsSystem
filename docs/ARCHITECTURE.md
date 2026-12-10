@@ -152,8 +152,8 @@ notices), marks the ones already unlocked, downloads the badges and writes
 
 While recording offline, the plugin parses each rule with rcheevos (the
 trigger files only, same commit as the client) into a kernel heap and runs
-them every frame on the memory it records. A rule that fires shows an
-"UNLOCKED OFFLINE" card and goes into `<hash>.shown`, so it does not show
+them every frame on the memory it records. A rule that fires shows the
+usual achievement card and goes into `<hash>.shown`, so it does not show
 twice before the next sync. Only the card comes from the PSP: the client
 still unlocks from the replayed recording. The set stays on the player's
 computer and memory stick; it is never published.

@@ -437,7 +437,7 @@ static void on_offline_unlock(const offach_info* a)
       sceIoClose(fd);
     }
   }
-  notice_push_label(a->id, a->points, "UNLOCKED OFFLINE", a->title, a->desc);
+  notice_push(a->id, a->points, a->title, a->desc);   /* the same card as online */
 
   /* remember it, so the card does not show again before the next sync */
   shown_path(path);
