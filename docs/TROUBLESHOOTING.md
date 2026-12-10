@@ -82,6 +82,13 @@ A game records offline only after you have played it once plugged in: that
 session saves the game's watch list on the memory stick. Play it plugged
 in for a minute, then try again.
 
+**No banner when I earn an achievement offline.**
+The PSP needs the game's achievement set first: play the game once plugged
+in with the xeRAbora client 2.5.0 or newer, until the log says *Offline
+cards: the PSP saved the set*. The *Recording* banner then says "Cards show
+now". Older clients cannot hand the set out; offline play still works,
+the achievements just show after the sync.
+
 **An achievement you earned offline did not unlock.**
 Recordings are sent when the PSP next connects, before the live game
 starts. Check `bridge.log` for the lines that start with 📼. If the client

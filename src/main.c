@@ -36,7 +36,7 @@
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.1.0-beta1"
+#define VERSION_STR "1.1.0"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -448,6 +448,7 @@ static void on_offline_unlock(const offach_info* a)
   }
   sprintf(s_line, "offline card: id %u, %u points, %s\r\n", (unsigned)a->id, (unsigned)a->points, a->title);
   log_str(s_line);
+  log_flush();
 }
 
 /* Loads this game's set if the bridge ever sent it. Rules now checked, or 0. */
@@ -507,6 +508,7 @@ static int offline_cards_start(void)
   sprintf(s_line, "offline cards: %d rules checked each frame (%u already shown), heap %u KB\r\n",
           n, (unsigned)n_shown, (unsigned)(heap / 1024));
   log_str(s_line);
+  log_flush();   /* quitting with HOME ends the plugin without a goodbye */
   if (n <= 0) {
     offach_unload();
     heap_close();
@@ -527,6 +529,13 @@ static void offline_cards_frame(void)
   s_cards_us += dt;
   if (dt > s_cards_max_us)
     s_cards_max_us = dt;
+  if (s_cards_frames % 3600 == 0) {   /* about once a minute */
+    sprintf(s_line, "offline cards: %u frames, %u us per frame on average, %u us at most, %d rules left\r\n",
+            (unsigned)s_cards_frames, (unsigned)(s_cards_us / s_cards_frames), (unsigned)s_cards_max_us,
+            offach_active());
+    log_str(s_line);
+    log_flush();
+  }
 }
 
 static void offline_cards_stop(void)

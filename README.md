@@ -50,8 +50,9 @@ plugins at once will fight over the game.
 
 - Real RetroAchievements in PSP games, on your own profile.
 - A banner on the PSP at each unlock, with the badge, title and points.
-- **Offline play:** the PSP records while unplugged; the achievements
-  unlock when you plug it back in.
+- **Offline play:** the PSP records while unplugged, shows the unlock
+  banner right away, and the achievements reach your profile when you plug
+  it back in. (The instant banner needs the xeRAbora client 2.5.0 or newer.)
 - The game's Rich Presence on your profile while you play.
 - One app on Windows or the Mac: double-click to start, one button to stop.
 - 59–60 fps in the games tested so far; the plugin reads only the
@@ -123,14 +124,17 @@ New to this? [docs/WINDOWS.md](docs/WINDOWS.md) walks through every step.
 1. **Once per game, play it plugged in.** The PSP keeps that game's
    watch list on the memory stick.
 2. **Unplug and play.** About five seconds after the game starts you see
-   *Recording for RetroAchievements*. Quit with HOME → Exit when you are
-   done.
+   *Recording for RetroAchievements*. With xeRAbora 2.5.0 or newer, the
+   usual unlock banner shows the moment you earn an achievement, just as
+   when you play plugged in. Quit with HOME → Exit when you are done.
 3. **Plug in and start any game.** The PSP sends its recordings to the
    computer first. The client replays them, about ten times faster than you
    played, and unlocks what you earned.
 
-Good to know: the unlock date on your profile is the moment of the sync,
-not the moment you played. Recordings take a few megabytes per hour of
+Good to know: the banner on the go comes from the PSP itself; the real
+unlock still happens at the sync, so that is the date on your profile.
+For the banner, the PSP keeps the game's achievement set on the memory
+stick: it gets it each time you play the game plugged in. Recordings take a few megabytes per hour of
 play and are deleted from the PSP once they reach the computer.
 
 ## Tested games
