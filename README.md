@@ -53,7 +53,7 @@ plugins at once will fight over the game.
   and a short chime.
 - **Offline play:** the PSP records while unplugged, shows the unlock
   banner right away, and the achievements reach your profile when you plug
-  it back in. (The instant banner needs the xeRAbora client 2.5.0 or newer.)
+  it back in.
 - The game's Rich Presence on your profile while you play.
 - One app on Windows or the Mac: double-click to start, one button to stop.
   On Windows the xeRAbora client comes in the same zip.
@@ -70,10 +70,10 @@ not part of this release.
 - A USB cable for the PSP.
 - A Windows PC (tested: Windows 10) or a Mac (tested: Intel MacBook Pro
   with macOS Tahoe).
-- The **xeRAbora client**: on Windows, `xerabora.exe` 2.5.0 is already in
-  the zip. On the Mac, get `xerabora-macos` from the
-  [xeRAbora releases](https://github.com/hacan359/xerabora/releases)
-  (2.5.0 or newer for the offline banner).
+- The **xeRAbora client 2.5.0 or newer** (older versions do not work with
+  this release): on Windows, `xerabora.exe` 2.5.0 is already in the zip.
+  On the Mac, get `xerabora-macos` from the
+  [xeRAbora releases](https://github.com/hacan359/xerabora/releases).
 - A [RetroAchievements](https://retroachievements.org) account.
 
 ## Setup
@@ -95,7 +95,8 @@ in Documents):
 
 On the Mac, also download `xerabora-macos` from the
 [xeRAbora releases](https://github.com/hacan359/xerabora/releases)
-(2.5.0 or newer) and put it into the `mac` folder.
+(**2.5.0 or newer**; older versions do not work) and put it into the
+`mac` folder.
 
 ### 2. Put the plugin on the PSP
 
@@ -175,7 +176,7 @@ profile and on the PSP screen. **Stop** turns everything off.
 1. **Once per game, play it plugged in.** The PSP keeps that game's
    watch list on the memory stick.
 2. **Unplug and play.** About five seconds after the game starts you see
-   *Recording for RetroAchievements*. With xeRAbora 2.5.0 or newer, the
+   *Recording for RetroAchievements*. The
    usual unlock banner shows the moment you earn an achievement, just as
    when you play plugged in. Quit with HOME → Exit when you are done.
 3. **Plug in and start any game.** The PSP sends its recordings to the

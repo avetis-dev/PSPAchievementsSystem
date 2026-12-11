@@ -41,7 +41,7 @@ mkdir -p "$ROOT/dist"
 NAME="PSP-for-xeRAbora-$VERSION-Mac"
 OUT="$ROOT/dist/$NAME"
 rm -rf "$OUT"
-common "$OUT" "Mac" "3. Put xerabora-macos (from github.com/hacan359/xerabora/releases)
+common "$OUT" "Mac" "3. Put xerabora-macos 2.5.0 or newer (from github.com/hacan359/xerabora/releases)
    into the mac folder and double-click \"PSP for xeRAbora\"."
 mkdir -p "$OUT/mac"
 ( cd "$ROOT/mac" && cp -R "PSP for xeRAbora.app" ra_bridge.py lang.py setup_mac.sh \

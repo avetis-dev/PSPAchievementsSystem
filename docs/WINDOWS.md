@@ -15,7 +15,7 @@ PC and a [RetroAchievements](https://retroachievements.org) account.
    `Documents`.
 
 A newer `xerabora.exe` from the
-[xeRAbora releases](https://github.com/hacan359/xerabora/releases) can
+[xeRAbora releases](https://github.com/hacan359/xerabora/releases) (2.5.0 or newer) can
 simply replace the one in the `windows` folder.
 
 The `windows` folder now holds `PSP for xeRAbora.exe`,

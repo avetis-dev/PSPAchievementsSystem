@@ -37,7 +37,7 @@ with the plugin on, and only with **Options → List All Devices** ticked.
 If WinUSB does not work for you, try **libusbK** in Zadig the same way.
 
 **"xerabora.exe was not found".**
-Put `xerabora.exe` from the
+Put `xerabora.exe` (2.5.0 or newer) from the
 [xeRAbora releases](https://github.com/hacan359/xerabora/releases) next to
 `PSP for xeRAbora.exe` (or into Downloads) and start the app again.
 
@@ -60,7 +60,7 @@ If macOS offers to install them, accept, wait for the install, and start
 the app again. The details are in `mac/logs/setup.log`.
 
 **The xeRAbora client is not found (Mac).**
-Put `xerabora-macos` from the
+Put `xerabora-macos` (2.5.0 or newer) from the
 [xeRAbora releases](https://github.com/hacan359/xerabora/releases) into the
 `mac` folder (or into Downloads) and start the app again.
 
@@ -102,7 +102,7 @@ in for a minute, then try again.
 
 **No banner when I earn an achievement offline.**
 The PSP needs the game's achievement set first: play the game once plugged
-in with the xeRAbora client 2.5.0 or newer, until the log says *Offline
+in, until the log says *Offline
 cards: the PSP saved the set*. The *Recording* banner then says "Cards show
 now". Older clients cannot hand the set out; offline play still works,
 the achievements just show after the sync.

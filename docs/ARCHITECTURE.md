@@ -2,7 +2,7 @@
 
 An agent for the [xeRAbora](https://github.com/hacan359/xerabora) protocol that runs on a
 **real PSP** (tested: PSP-3000 with ARK-5 CFW). The xeRAbora client is used
-unmodified (2.4.0).
+unmodified (2.5.0 or newer).
 
 ```
 PSP (pspforxerabora.prx, GAME plugin)
@@ -14,7 +14,7 @@ usbhostfs_pc (PSPLINK, BSD, libusb-1.0)  ── exposes channel 4 as TCP 127.0.0
 ra_bridge.py (Python 3, standard library only)
    │  UDP, xeRAbora protocol: RAP1, RAQ1/RAG1, RA15, RAI1  ←  RAU1
    ▼
-xeRAbora client 2.4.0  ──  retroachievements.org
+xeRAbora client 2.5.0  ──  retroachievements.org
 ```
 
 ## Why a computer in the middle
@@ -145,7 +145,7 @@ client already has. In the bridge that logic is ~400 lines of Python.
 | Silent Hill: Origins | ULUS10285 | 84 addresses, 7 nodes, 224 B/frame | unlocks; 59 fps, 0 % skipped |
 
 
-## Offline cards (xeRAbora client 2.5.0+)
+## Offline cards
 
 The client hands out the game's set with `RAD1 <hash> <index> <ip> <port>`,
 answered by `RAE1 <index> <length> <total> <data>` in 896-byte pieces: the
