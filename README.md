@@ -50,12 +50,13 @@ plugins at once will fight over the game.
 
 - Real RetroAchievements in PSP games, on your own profile.
 - A banner on the PSP at each unlock, with the badge, title and points,
-  and a short chime (an empty `nosound.txt` in the plugin folder turns it off).
+  and a short chime.
 - **Offline play:** the PSP records while unplugged, shows the unlock
   banner right away, and the achievements reach your profile when you plug
   it back in. (The instant banner needs the xeRAbora client 2.5.0 or newer.)
 - The game's Rich Presence on your profile while you play.
 - One app on Windows or the Mac: double-click to start, one button to stop.
+  On Windows the xeRAbora client comes in the same zip.
 - 59–60 fps in the games tested so far; the plugin reads only the
   memory the achievement set needs.
 
@@ -77,48 +78,97 @@ not part of this release.
 
 ## Setup
 
-1. **Download** the zip for your computer from the
-   [latest release](../../releases/latest),
-   `PSP-for-xeRAbora-<version>-Windows.zip` or
-   `PSP-for-xeRAbora-<version>-Mac.zip`, and unzip it.
-2. **On the PSP,** connect it over USB and copy the `PSP` folder from the
-   zip to the root of the memory stick. You get
-   `ms0:/SEPLUGINS/pspforxerabora/` with two files in it.
-3. **Turn the plugin on:** add this line to `ms0:/SEPLUGINS/PLUGINS.TXT`
-   (create the file if it does not exist), then restart the PSP:
+About ten minutes, once. Each step has a check, so you know it worked
+before you go on. New to this on Windows?
+[docs/WINDOWS.md](docs/WINDOWS.md) walks through every click.
+
+### 1. Download
+
+From the [latest release](../../releases/latest), download the zip for
+your computer and unzip it somewhere you will find it again (for example
+in Documents):
+
+| Your computer | File | What is inside |
+|---|---|---|
+| Windows | `PSP-for-xeRAbora-<version>-Windows.zip` | `PSP` folder, `windows` folder with the app **and the xeRAbora client** (`xerabora.exe`) |
+| Mac | `PSP-for-xeRAbora-<version>-Mac.zip` | `PSP` folder, `mac` folder with the app |
+
+On the Mac, also download `xerabora-macos` from the
+[xeRAbora releases](https://github.com/hacan359/xerabora/releases)
+(2.5.0 or newer) and put it into the `mac` folder.
+
+### 2. Put the plugin on the PSP
+
+1. Connect the PSP with the USB cable and open **Settings → USB
+   Connection** on the PSP. The memory stick shows up on the computer.
+2. Copy the **`PSP`** folder from the zip to the root of the memory stick,
+   merging it with the `PSP` folder that is already there.
+3. Open `PSP/SEPLUGINS/PLUGINS.TXT` in a text editor (create it if it is
+   not there) and add this line:
    ```
    game, ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx, on
    ```
-4. **On the computer,** follow the part for your system below.
-5. **Plug in the PSP and start a game.** The app tells you when the game
-   is found. Achievements unlock on your profile and on the PSP screen.
+   Delete any line with `PSPAchievementsNG.prx` or `PspAchievements.prx`
+   from the old plugin.
+4. Leave USB mode and restart the PSP.
 
-Use **Test notification** in the app's window to check the banner on
-the PSP. **Stop** turns everything off.
+**Check:** `PSP/SEPLUGINS/pspforxerabora/` holds `pspforxerabora.prx`
+and `usbhostfs.prx`. After you start a game once, a `log.txt` appears
+next to them.
 
-### Windows
+### 3. Sign in to the xeRAbora client
 
-New to this? [docs/WINDOWS.md](docs/WINDOWS.md) walks through every step.
+1. Start the client: `xerabora.exe` in the `windows` folder, or
+   `xerabora-macos` in the `mac` folder. Its page opens in the browser
+   (or open http://127.0.0.1:18280).
+2. On its **SETTINGS** page, sign in with your
+   [RetroAchievements](https://retroachievements.org) login.
+3. Close the client. From now on the app starts it for you.
 
-1. `xerabora.exe` (the xeRAbora client) is already in the `windows`
-   folder of the zip. Run it once and sign in with your RetroAchievements login on its **SETTINGS** page
-   (the app's **xeRAbora page** button opens it later).
-2. **Install the PSP's USB driver, once.** Download
-   [Zadig](https://zadig.akeo.ie). Plug in the PSP and start a game: the
-   plugin shows up on USB only while a game runs. In Zadig, turn on
-   **Options → List All Devices**, pick **PSP Type B**, choose **WinUSB**
-   and press **Install Driver**.
-3. Start **`PSP for xeRAbora.exe`** in the `windows` folder. The first
-   time, Windows may say it protected your PC: press **More info → Run
-   anyway**. The app is new and not code-signed.
+**Check:** the client's page shows your RetroAchievements name.
 
-### Mac
+### 4. Set up the computer
 
-1. Put `xerabora-macos` into the `mac` folder of the zip. Run it once and
-   sign in with your RetroAchievements login on its **SETTINGS** page.
-2. Double-click **`PSP for xeRAbora`** in the `mac` folder. The first
-   start takes a minute or two: it builds the USB link. If macOS offers
-   to install the Command Line Tools, accept and start the app again.
+**Windows:** install the PSP's USB driver, once.
+
+1. Download [Zadig](https://zadig.akeo.ie).
+2. Plug in the PSP and **start a game**: the plugin shows up on USB only
+   while a game runs.
+3. In Zadig, turn on **Options → List All Devices**, pick **PSP Type B**,
+   choose **WinUSB** and press **Install Driver**.
+
+**Mac:** nothing to install by hand. The first start of the app takes a
+minute or two while it builds the USB link. If macOS offers to install
+the Command Line Tools, accept, then start the app again.
+
+### 5. Play
+
+1. Start the app: **`PSP for xeRAbora.exe`** in the `windows` folder, or
+   **`PSP for xeRAbora`** in the `mac` folder. The first time, Windows may
+   say it protected your PC: press **More info → Run anyway** (the app is
+   new and not code-signed).
+2. Plug in the PSP and start a game. The app finds the game, loads its
+   achievements and tells you *achievements are on*.
+
+**Check:** press **Test notification** in the app's window. A test
+banner with a chime shows on the PSP. Achievements now unlock on your
+profile and on the PSP screen. **Stop** turns everything off.
+
+### Updating from an older version
+
+1. Replace `PSP/SEPLUGINS/pspforxerabora/pspforxerabora.prx` with the
+   new one and restart the PSP. Keep the rest of that folder: it holds
+   your offline recordings and saved sets.
+2. Replace the `windows` or `mac` folder with the new one. Your xeRAbora
+   sign-in is kept: the client stores it outside the folder. On the Mac,
+   move your `xerabora-macos` into the new `mac` folder.
+
+### Options
+
+- **No chime:** put an empty file named `nosound.txt` into
+  `ms0:/SEPLUGINS/pspforxerabora/`.
+- **Newer xeRAbora client:** put the new `xerabora.exe` or
+  `xerabora-macos` into the `windows` or `mac` folder, over the old one.
 
 ## Playing offline
 
