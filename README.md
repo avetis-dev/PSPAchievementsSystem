@@ -201,8 +201,8 @@ play and are deleted from the PSP once they reach the computer.
 | Grand Theft Auto: Liberty City Stories | ULES00151 | Achievements, online and offline | avetis-dev |
 | Kingdom Hearts: Birth by Sleep -Final Mix- (English patch) | ULJM05775 | Achievements | igor ven |
 
-Tried a game that is not here? Tell us on the
-[PSP for xeRAbora Discord](https://discord.gg/tntaqBRgf), and it goes on
+Tried a game that is not here? Tell us on my Discord server,
+[PSP Achievement System](https://discord.gg/tntaqBRgf), and it goes on
 the list.
 
 A game works when RetroAchievements supports your exact version of it.
