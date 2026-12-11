@@ -192,12 +192,16 @@ play and are deleted from the PSP once they reach the computer.
 
 ## Tested games
 
-| Game | Serial | Result |
-|---|---|---|
-| LittleBigPlanet | UCUS98744 | Achievements and Rich Presence |
-| Silent Hill: Origins | ULUS10285 | Achievements, online and offline |
-| God of War: Chains of Olympus | UCES00842 | Achievements, including the pointer-based ones |
-| Grand Theft Auto: Liberty City Stories | ULES00151 | Achievements, online and offline |
+| Game | Serial | Result | Tested by |
+|---|---|---|---|
+| LittleBigPlanet | UCUS98744 | Achievements and Rich Presence | avetis-dev |
+| Silent Hill: Origins | ULUS10285 | Achievements, online and offline | avetis-dev |
+| God of War: Chains of Olympus | UCES00842 | Achievements, including the pointer-based ones | avetis-dev |
+| Grand Theft Auto: Liberty City Stories | ULES00151 | Achievements, online and offline | avetis-dev |
+| Kingdom Hearts: Birth by Sleep -Final Mix- (English patch) | ULJM05775 | Achievements | igor ven |
+
+Tried a game that is not here? Tell us in the
+[issues](../../issues) or on the xeRAbora Discord, and it goes on the list.
 
 A game works when RetroAchievements supports your exact version of it.
 The bridge says so in its log right after the game starts.
