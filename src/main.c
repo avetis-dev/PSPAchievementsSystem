@@ -1031,7 +1031,8 @@ static void upload_recordings(void)
 
 static int send_hello(void)
 {
-  sprintf(s_line, "PSP for xeRAbora %s\n%s\n%s\n%s\n%s", VERSION_STR, s_serial, s_hash, s_title, s_version);
+  sprintf(s_line, "PSP for xeRAbora %s%s\n%s\n%s\n%s\n%s", VERSION_STR, s_ps1 ? " PS1" : "", s_serial, s_hash,
+          s_title, s_version);
   return agent_send("HELO", s_line, (uint32_t)strlen(s_line));
 }
 

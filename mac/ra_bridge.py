@@ -625,6 +625,8 @@ class Bridge:
             new = {i: a for i, a in self.diag_seen.items() if a is not None}
             if new:
                 def area(a):
+                    if (self.game or {}).get("ps1"):
+                        return "PS1 scratchpad (not read yet)" if 0x200000 <= a < 0x200400 else "outside PS1 memory"
                     if a & 0x08000000:
                         a = (a & 0x3FFFFFFF) - 0x08000000
                     if a < 0x00400000:
@@ -790,7 +792,8 @@ class Bridge:
                 lines = p.decode("utf-8", "replace").split("\n")
                 if len(lines) >= 3:
                     game = dict(agent=lines[0], serial=lines[1], hash=lines[2],
-                                title=lines[3] if len(lines) > 3 else "")
+                                title=lines[3] if len(lines) > 3 else "",
+                                ps1=lines[0].endswith(" PS1"))
                     if self.busy:
                         continue  # identifying or replaying offline recordings: the PSP repeats HELO
                     if self.streaming and game["hash"] == (self.game or {}).get("hash"):
@@ -955,17 +958,29 @@ class Bridge:
             except (ValueError, struct.error) as e:
                 log(f"❌ The watch list is damaged: {e}")
                 return
-            outside = [e for e in entries if not (0x00800000 <= (e & 0x0FFFFFFF) < 0x02000000)]
-            zero = [e for e in outside if (e & 0x0FFFFFFF) == 0]
-            outside = [e for e in outside if (e & 0x0FFFFFFF) != 0]
-            if zero:
+            ps1 = bool((self.game or {}).get("ps1"))
+            if ps1:
+                # PS1: RA 0x000000-0x1FFFFF is PS1 RAM; 0x200000-0x2003FF the scratchpad (not read yet)
+                outside = [e for e in entries if (e & 0x0FFFFFFF) >= 0x00200000]
+                zero = []
+            else:
+                outside = [e for e in entries if not (0x00800000 <= (e & 0x0FFFFFFF) < 0x02000000)]
+                zero = [e for e in outside if (e & 0x0FFFFFFF) == 0]
+                outside = [e for e in outside if (e & 0x0FFFFFFF) != 0]
+            if ps1 and outside:
+                log(f"⚠️  {len(outside)} of {len(entries)} addresses are in the PS1 scratchpad "
+                    f"(for example RA 0x{outside[0] & 0x0FFFFFFF:08X}), which the plugin does not read yet: "
+                    f"achievements that use them may not unlock.")
+            elif ps1:
+                log("PS1 game: every address is in PS1 memory, the whole set should work.")
+            elif zero:
                 log("Address 0 in the set: usually a placeholder in conditions (kernel memory on the PSP); it reads as 0.")
-            if outside:
+            if outside and not ps1:
                 log(f"⚠️  {len(outside)} of {len(entries)} addresses lie outside the PSP's main memory "
                     f"(for example RA 0x{outside[0] & 0x0FFFFFFF:08X}). The plugin reads zeros there: "
                     f"achievements that use them may not unlock.")
                 notify(APP, tr("outside_ram", n=len(outside)))
-            elif not zero:
+            elif not zero and not ps1:
                 log("Every address is in the PSP's main memory: the whole set should work.")
             log(f"Sending the watch list to the PSP: {len(entries)} addresses, {len(nodes)} pointer chains...")
             if self.send_list_to_psp(entries, nbytes, nodes):
