@@ -31,6 +31,10 @@ void notice_on_frame(void* top, int bw, int fmt, int sync);
 /* One log line about the last card (how it reached the screen), once. */
 int notice_report(char* out, int n);
 
+/* PS1 (POPS): call every millisecond or so while notice_active(). */
+int notice_active(void);
+void notice_poll(void);
+
 /* Supplied by the platform: 48x48 RGB888 badge for this achievement, or 0. */
 const uint8_t* notice_badge(uint32_t id);
 

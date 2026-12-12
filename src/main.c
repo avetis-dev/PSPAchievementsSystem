@@ -40,7 +40,7 @@
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.2.0-beta1"
+#define VERSION_STR "1.2.0-beta2"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -311,6 +311,29 @@ static void wait_ps1_code(void)
   sceKernelDelayThread(2 * 1000 * 1000);   /* let it set up its data */
 }
 
+/* PS1: a fast thread keeps the card on screen between vblanks */
+static int card_poll_thread(SceSize args, void* argp)
+{
+  (void)args; (void)argp;
+  for (;;) {
+    if (notice_active()) {
+      notice_poll();
+      sceKernelDelayThread(1000);
+    } else {
+      sceKernelDelayThread(20 * 1000);
+    }
+  }
+  return 0;
+}
+
+static void start_card_poll(void)
+{
+  SceUID th = sceKernelCreateThread("RAAgentCardPoll", card_poll_thread, 0x11, 0x1000, 0, NULL);
+  if (th >= 0)
+    sceKernelStartThread(th, 0, NULL);
+  log_str(th >= 0 ? "PS1: card kept on screen by a fast thread\r\n" : "PS1: no card thread\r\n");
+}
+
 /* Under POPS the system does not load the USB bus driver. */
 static void load_usb_driver(void)
 {
@@ -481,7 +504,9 @@ static void chime_start(void)
   s_audio_output = (int (*)(int, int, void*))sctrlHENFindFunction("sceAudio_Driver", "sceAudio", 0x136CAF51);
   if (!s_audio_reserve || !s_audio_release || !s_audio_output) {
     s_chime_off = 1;
-    log_str("sound: audio functions not found\r\n");
+    sprintf(s_line, "sound: audio functions not found (sceAudio_Driver module %s)\r\n",
+            sceKernelFindModuleByName("sceAudio_Driver") ? "loaded" : "not loaded");
+    log_str(s_line);
     return;
   }
   s_chime_sema = sceKernelCreateSema("PSPforxeRAboraChime", 0, 0, 4, NULL);
@@ -1129,6 +1154,8 @@ static int agent_thread(SceSize args, void* argp)
   }
   hook_display();
   chime_start();
+  if (s_ps1)
+    start_card_poll();
   log_flush();
 
   if (s_ps1)

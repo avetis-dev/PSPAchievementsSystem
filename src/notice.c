@@ -493,7 +493,7 @@ static void put_card(void* top, int bw, int fmt)
 
 /* what happened to the card, for the log (one line per card) */
 static struct {
-  unsigned hook, hook_busy, vblank_draw, repaired, frames, sync_mask, tops;
+  unsigned hook, hook_busy, vblank_draw, repaired, frames, sync_mask, tops, polled, top_changes;
   void* top[3];
   int fmt;
 } s_st;
@@ -517,9 +517,9 @@ static void stat_finish(void)
     return;                         /* the last line was not taken yet */
   snprintf(s_report, sizeof(s_report),
            "card: %u vblanks, game frames %u (busy %u, sync mask %u, buffers %u, fmt %d), "
-           "drawn at vblank %u, repaired %u\r\n",
+           "drawn at vblank %u, repaired %u, between frames %u, screen moved %u\r\n",
            s_st.frames, s_st.hook, s_st.hook_busy, s_st.sync_mask, s_st.tops, s_st.fmt,
-           s_st.vblank_draw, s_st.repaired);
+           s_st.vblank_draw, s_st.repaired, s_st.polled, s_st.top_changes);
   s_report_ready = 1;
 }
 
@@ -551,6 +551,36 @@ void notice_on_frame(void* top, int bw, int fmt, int sync)
   }
   put_card(top, bw, fmt);
   s_last_top = top;
+  unlock_card();
+}
+
+/* PS1 (POPS): the emulator redraws the screen by itself, not through the
+ * hook. Called often from a fast thread: put the card back as soon as a
+ * redraw removed it, instead of once per vblank. */
+static void* s_poll_top;
+
+int notice_active(void)
+{
+  return s_count > 0 && s_card != 0 && s_rendered;
+}
+
+void notice_poll(void)
+{
+  void* top = 0;
+  int bw = 0, fmt = 0;
+
+  if (!notice_active() || !lock_card())
+    return;
+  sceDisplayGetFrameBuf(&top, &bw, &fmt, PSP_DISPLAY_SETBUF_IMMEDIATE);
+  if (top != s_poll_top) {
+    s_poll_top = top;
+    s_st.top_changes++;
+  }
+  if (top != 0 && bw >= 480 && bw <= 1024 && !card_present(top, bw, fmt)) {
+    s_st.polled++;
+    put_card(top, bw, fmt);
+    s_last_top = top;
+  }
   unlock_card();
 }
 
