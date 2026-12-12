@@ -35,6 +35,8 @@ jobs:
         run: |
           git clone https://github.com/RetroAchievements/rcheevos ../rcheevos
           git -C ../rcheevos checkout 5a109c7b63ee39d2ea1d128b3df73c372a3bea21
+      - name: Install zlib (PS1 hash test)
+        run: sudo apt-get update && sudo apt-get install -y zlib1g-dev
       - name: Run tests
         run: make test
 

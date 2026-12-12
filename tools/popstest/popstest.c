@@ -9,7 +9,8 @@
  *  2. only with an empty usb.txt in its folder: whether the USB link
  *     (usbhostfs.prx from the main plugin's folder) starts in POPS, and
  *     whether the computer's host0: folder can be written;
- *  3. on L + R + SELECT (up to 3 times): a dump of user memory
+ *  3. the game's RetroAchievements hash, computed from the EBOOT.PBP;
+ *  4. on L + R + SELECT (up to 3 times): a dump of user memory
  *     (0x08800000 - 0x0A000000) and of the scratchpad, to find where POPS
  *     keeps the 2 MB of PS1 RAM.
  */
@@ -19,10 +20,12 @@
 #include <pspiofilemgr.h>
 #include <pspctrl.h>
 #include <pspsysmem_kernel.h>
+#include <psputilsforkernel.h>
 #include <string.h>
 #include <stdio.h>
 
 #include "usb_link.h"
+#include "ra_hash_ps1.h"
 
 PSP_MODULE_INFO("PopsTest", 0x1007, 1, 0);
 
@@ -90,6 +93,38 @@ static void log_bytes(const char* what, uint32_t addr, int n)
     log_str(s_line);
   }
   log_str("\r\n");
+}
+
+/* ---- the RetroAchievements hash of the PS1 game ---- */
+
+static int psp_inflate(uint8_t* dst, uint32_t dst_size, const uint8_t* src, uint32_t src_size)
+{
+  (void)src_size;
+  return sceKernelDeflateDecompress(dst, dst_size, src, NULL);
+}
+
+static void log_hash(const char* file)
+{
+  char hash[33] = "";
+  ra_ps1_info info;
+  uint32_t t0;
+  int rc;
+  SceUID blk = sceKernelAllocPartitionMemory(2, "PopsTestHash", PSP_SMEM_High, RA_PS1_WORK_BYTES, NULL);
+  if (blk < 0) {
+    sprintf(s_line, "hash: no memory (0x%08X)\r\n", blk);
+    log_str(s_line);
+    return;
+  }
+  t0 = now_ms();
+  rc = ra_hash_ps1_pbp(file, psp_inflate, (uint8_t*)sceKernelGetBlockHeadAddr(blk), hash, &info);
+  sceKernelFreePartitionMemory(blk);
+  if (rc == 0)
+    sprintf(s_line, "RA hash: %s  (disc %s, %s, %u bytes, %u ms)\r\n", hash, info.disc_id, info.exe_name,
+            (unsigned)info.exe_bytes, (unsigned)(now_ms() - t0));
+  else
+    sprintf(s_line, "RA hash: FAILED rc %d at step %d (disc %s, exe \"%s\")\r\n", rc, info.step, info.disc_id,
+            info.exe_name);
+  log_str(s_line);
 }
 
 /* ---- USB: does the link start under POPS, and can host0: be written? ---- */
@@ -218,8 +253,11 @@ static int main_thread(SceSize args, void* argp)
   log_str(s_line);
   sprintf(s_line, "file: %s\r\n", file ? file : "(none)");
   log_str(s_line);
-  if (file)
+  if (file) {
     log_pbp(file);
+    log_flush();
+    log_hash(file);
+  }
   sprintf(s_line, "free memory: kernel %u KB (largest %u KB), user %u KB (largest %u KB)\r\n",
           (unsigned)(sceKernelPartitionTotalFreeMemSize(1) / 1024), (unsigned)(sceKernelPartitionMaxFreeMemSize(1) / 1024),
           (unsigned)(sceKernelPartitionTotalFreeMemSize(2) / 1024), (unsigned)(sceKernelPartitionMaxFreeMemSize(2) / 1024));

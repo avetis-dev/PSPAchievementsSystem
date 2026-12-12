@@ -38,3 +38,8 @@ test:
 	  $(RCHEEVOS)/test/hash/hash_data.c \
 	  $(filter-out %/md5.c,$(wildcard $(RCHEEVOS)/src/hash/*.c $(RCHEEVOS)/src/util/*.c $(RCHEEVOS)/src/runtime/*.c)) \
 	  -lm -o test_hash && ./test_hash
+	gcc -O1 -w -DRC_HASH_NO_ENCRYPTED -I $(RCHEEVOS)/include -I $(RCHEEVOS)/src -I $(RCHEEVOS)/src/hash \
+	  -I $(RCHEEVOS)/test/hash -I $(RCHEEVOS)/test test/test_hash_ps1.c src/ra_hash_ps1.c src/md5.c \
+	  $(RCHEEVOS)/test/hash/hash_data.c \
+	  $(filter-out %/md5.c,$(wildcard $(RCHEEVOS)/src/hash/*.c $(RCHEEVOS)/src/util/*.c $(RCHEEVOS)/src/runtime/*.c)) \
+	  -lz -lm -o test_hash_ps1 && ./test_hash_ps1
