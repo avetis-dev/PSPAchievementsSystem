@@ -40,7 +40,7 @@
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.2.0-beta2"
+#define VERSION_STR "1.2.0-beta3"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -311,6 +311,113 @@ static void wait_ps1_code(void)
   sceKernelDelayThread(2 * 1000 * 1000);   /* let it set up its data */
 }
 
+/* ---- PS1 diagnostics: how POPS draws (GE calls, which screen areas it redraws) ---- */
+
+#define GE_FUNCS 4
+static const uint32_t s_ge_nid[GE_FUNCS] = { 0xAB49E76A, 0x1C0D95A6, 0xB287BD61, 0x03444EB4 };
+static const char* const s_ge_name[GE_FUNCS] = { "ListEnQueue", "ListEnQueueHead", "DrawSync", "ListSync" };
+static volatile uint32_t s_ge_calls[GE_FUNCS];
+static int (*s_ge_orig[GE_FUNCS])(void*, void*, void*, void*);
+
+static int ge_hook0(void* a, void* b, void* c, void* d) { s_ge_calls[0]++; return s_ge_orig[0](a, b, c, d); }
+static int ge_hook1(void* a, void* b, void* c, void* d) { s_ge_calls[1]++; return s_ge_orig[1](a, b, c, d); }
+static int ge_hook2(void* a, void* b, void* c, void* d) { s_ge_calls[2]++; return s_ge_orig[2](a, b, c, d); }
+static int ge_hook3(void* a, void* b, void* c, void* d) { s_ge_calls[3]++; return s_ge_orig[3](a, b, c, d); }
+
+static void hook_ge(void)
+{
+  static int (*const hooks[GE_FUNCS])(void*, void*, void*, void*) = { ge_hook0, ge_hook1, ge_hook2, ge_hook3 };
+  int i, found = 0;
+  for (i = 0; i < GE_FUNCS; i++) {
+    u32 f = sctrlHENFindFunction("sceGE_Manager", "sceGe_user", s_ge_nid[i]);
+    if (f) {
+      s_ge_orig[i] = (int (*)(void*, void*, void*, void*))f;
+      sctrlHENPatchSyscall((void*)f, hooks[i]);
+      found++;
+    }
+  }
+  sprintf(s_line, "diag: %d of %d GE functions hooked for counting\r\n", found, GE_FUNCS);
+  log_str(s_line);
+}
+
+static uint32_t px_get(void* fb, int bw, int fmt, int x, int y)
+{
+  uint32_t a = ((uint32_t)fb & 0x1FFFFFFFu) | 0x40000000u;
+  if (fmt == PSP_DISPLAY_PIXEL_FORMAT_8888)
+    return ((volatile uint32_t*)a)[y * bw + x];
+  return ((volatile uint16_t*)a)[y * bw + x];
+}
+
+static void px_set(void* fb, int bw, int fmt, int x, int y, uint32_t v)
+{
+  uint32_t a = ((uint32_t)fb & 0x1FFFFFFFu) | 0x40000000u;
+  if (fmt == PSP_DISPLAY_PIXEL_FORMAT_8888)
+    ((volatile uint32_t*)a)[y * bw + x] = v;
+  else
+    ((volatile uint16_t*)a)[y * bw + x] = (uint16_t)v;
+}
+
+/* Marks pixels across a row and reports which ones POPS left alone after 500 ms. */
+static void diag_row(void* fb, int bw, int fmt, int y)
+{
+  static const short xs[] = { 2, 20, 40, 56, 60, 64, 72, 80, 120, 240, 360, 400, 408, 416, 420, 424, 440, 460, 477 };
+  enum { N = sizeof(xs) / sizeof(xs[0]) };
+  uint32_t old[N], mark = (fmt == PSP_DISPLAY_PIXEL_FORMAT_8888) ? 0xFF13A5C7u : 0x5A3Cu;
+  int i, n = 0;
+  char* p;
+  for (i = 0; i < N; i++) {
+    old[i] = px_get(fb, bw, fmt, xs[i], y);
+    px_set(fb, bw, fmt, xs[i], y, mark);
+  }
+  sceKernelDelayThread(500 * 1000);
+  n = sprintf(s_line, "diag: row %d kept (Y) / redrawn (n):", y);
+  p = s_line + n;
+  for (i = 0; i < N; i++) {
+    int kept = px_get(fb, bw, fmt, xs[i], y) == mark;
+    if (kept)
+      px_set(fb, bw, fmt, xs[i], y, old[i]);
+    p += sprintf(p, " %d:%c", xs[i], kept ? 'Y' : 'n');
+  }
+  strcpy(p, "\r\n");
+  log_str(s_line);
+}
+
+static int ps1_diag_thread(SceSize args, void* argp)
+{
+  void* fb = 0;
+  int bw = 0, fmt = 0, i;
+  uint32_t before[GE_FUNCS];
+  (void)args; (void)argp;
+
+  sceKernelDelayThread(20 * 1000 * 1000);
+  sceDisplayGetFrameBuf(&fb, &bw, &fmt, PSP_DISPLAY_SETBUF_IMMEDIATE);
+  sprintf(s_line, "diag: screen buffer 0x%08X, width %d, format %d\r\n", (unsigned)fb, bw, fmt);
+  log_str(s_line);
+  for (i = 0; i < GE_FUNCS; i++)
+    before[i] = s_ge_calls[i];
+  sceKernelDelayThread(5 * 1000 * 1000);
+  for (i = 0; i < GE_FUNCS; i++) {
+    sprintf(s_line, "diag: sceGe%s: %u calls per second\r\n", s_ge_name[i], (unsigned)((s_ge_calls[i] - before[i]) / 5));
+    log_str(s_line);
+  }
+  if (fb && bw >= 480 && bw <= 1024) {
+    diag_row(fb, bw, fmt, 4);
+    diag_row(fb, bw, fmt, 136);
+    diag_row(fb, bw, fmt, 268);
+  }
+  log_flush();
+  return 0;
+}
+
+static void start_ps1_diag(void)
+{
+  SceUID th;
+  hook_ge();
+  th = sceKernelCreateThread("RAAgentPs1Diag", ps1_diag_thread, 0x30, 0x2000, 0, NULL);
+  if (th >= 0)
+    sceKernelStartThread(th, 0, NULL);
+}
+
 /* PS1: a fast thread keeps the card on screen between vblanks */
 static int card_poll_thread(SceSize args, void* argp)
 {
@@ -502,6 +609,23 @@ static void chime_start(void)
   s_audio_reserve = (int (*)(int, int, int))sctrlHENFindFunction("sceAudio_Driver", "sceAudio", 0x5EC81C55);
   s_audio_release = (int (*)(int))sctrlHENFindFunction("sceAudio_Driver", "sceAudio", 0x6FC46853);
   s_audio_output = (int (*)(int, int, void*))sctrlHENFindFunction("sceAudio_Driver", "sceAudio", 0x136CAF51);
+  if ((!s_audio_reserve || !s_audio_release || !s_audio_output) && s_ps1 &&
+      sceKernelFindModuleByName("sceAudio_Driver") == NULL &&
+      (fd = sceIoOpen(RA_DIR "/ps1sound.txt", PSP_O_RDONLY, 0)) >= 0) {
+    /* experiment: POPS plays sound its own way; try loading the audio driver */
+    int rc, status = 0;
+    SceUID mod;
+    sceIoClose(fd);
+    log_str("sound: ps1sound.txt - loading flash0:/kd/audio.prx\r\n");
+    log_flush();
+    mod = sceKernelLoadModule("flash0:/kd/audio.prx", 0, NULL);
+    rc = mod < 0 ? mod : sceKernelStartModule(mod, 0, NULL, &status, NULL);
+    sprintf(s_line, "sound: load flash0:/kd/audio.prx -> 0x%08X\r\n", rc);
+    log_str(s_line);
+    s_audio_reserve = (int (*)(int, int, int))sctrlHENFindFunction("sceAudio_Driver", "sceAudio", 0x5EC81C55);
+    s_audio_release = (int (*)(int))sctrlHENFindFunction("sceAudio_Driver", "sceAudio", 0x6FC46853);
+    s_audio_output = (int (*)(int, int, void*))sctrlHENFindFunction("sceAudio_Driver", "sceAudio", 0x136CAF51);
+  }
   if (!s_audio_reserve || !s_audio_release || !s_audio_output) {
     s_chime_off = 1;
     sprintf(s_line, "sound: audio functions not found (sceAudio_Driver module %s)\r\n",
@@ -1154,8 +1278,10 @@ static int agent_thread(SceSize args, void* argp)
   }
   hook_display();
   chime_start();
-  if (s_ps1)
+  if (s_ps1) {
     start_card_poll();
+    start_ps1_diag();
+  }
   log_flush();
 
   if (s_ps1)
