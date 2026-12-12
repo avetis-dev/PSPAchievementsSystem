@@ -3,6 +3,8 @@
  */
 #include "agent.h"
 
+int agent_ps1;
+
 #include <string.h>
 
 /* ---- watch list (from xeRAbora protocol/ra_watch.h) ---- */
@@ -350,8 +352,19 @@ int agent_capture(uint32_t seq, uint32_t (*clock_us)(void), uint32_t skipped)
      * address, but the xeRAbora client drops that mask (on the PS2 it is a
      * no-op), so do it here: rcheevos then asks the client for exactly the
      * address we report. */
-    if (addr & 0x08000000u)
+    if (agent_ps1) {
+      /* PS1: a game pointer is 0x80xxxxxx (or 0xA0..); RAM repeats every 2 MB
+       * up to 8 MB; the scratchpad 0x1F800000 is RA 0x200000. */
+      if (addr & 0x80000000u) {
+        uint32_t a = addr & 0x1FFFFFFFu;
+        if (a < 0x00800000u)
+          addr = a & 0x001FFFFFu;
+        else if (a >= 0x1F800000u && a < 0x1F800400u)
+          addr = 0x00200000u + (a - 0x1F800000u);
+      }
+    } else if (addr & 0x08000000u) {
       addr = (addr & 0x3FFFFFFFu) - 0x08000000u;
+    }
 
     if (size == 0 || !agent_mem_read(addr, b, size)) {
       addr = 0;

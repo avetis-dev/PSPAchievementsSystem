@@ -1,6 +1,6 @@
 TARGET = pspforxerabora
 RC     = third_party/rcheevos
-OBJS   = src/main.o src/agent.o src/record.o src/notice.o src/font_data.o src/usb_link.o src/ra_hash.o src/md5.o \
+OBJS   = src/main.o src/agent.o src/record.o src/notice.o src/font_data.o src/usb_link.o src/ra_hash.o src/ra_hash_ps1.o src/md5.o \
          src/offline_ach.o src/psp_libc.o \
          $(RC)/src/rcheevos/alloc.o $(RC)/src/rcheevos/condition.o $(RC)/src/rcheevos/condset.o \
          $(RC)/src/rcheevos/memref.o $(RC)/src/rcheevos/operand.o $(RC)/src/rcheevos/trigger.o \
@@ -15,7 +15,7 @@ USE_KERNEL_LIBS = 1
 PSP_FW_VERSION = 660
 
 LIBDIR =
-LIBS = -lm -lgcc -lpsprtc -lpspsystemctrl_kernel -lpsploadcore_kernel_660 -lpspmodulemgr_kernel_660 -lpspsysmem_kernel_660 -lpspusb -lpspdisplay -lpspinit_kernel_660 -lpspsysclib_kernel_660 -lpspthreadman_kernel_660 -lgcc
+LIBS = -lm -lgcc -lpsprtc -lpspsystemctrl_kernel -lpsploadcore_kernel_660 -lpspmodulemgr_kernel_660 -lpspsysmem_kernel_660 -lpspusb -lpspdisplay -lpspinit_kernel_660 -lpspsysclib_kernel_660 -lpspthreadman_kernel_660 -lpspkernel -lgcc
 LDFLAGS = -nostartfiles
 
 # The PC test needs no PSP toolchain

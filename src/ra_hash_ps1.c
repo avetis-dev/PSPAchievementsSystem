@@ -11,6 +11,12 @@
 #include "md5.h"
 
 #include <string.h>
+#include <stdio.h>
+
+static ra_ps1_log_fn s_log;
+static char s_msg[200];
+void ra_hash_ps1_set_log(ra_ps1_log_fn fn) { s_log = fn; }
+#define LOG(...) do { if (s_log) { snprintf(s_msg, sizeof(s_msg), __VA_ARGS__); s_log(s_msg); } } while (0)
 
 #define RA_MAX_HASH_BYTES (64u * 1024u * 1024u)
 #define RAW_SECTOR 2352u
@@ -59,8 +65,10 @@ static int load_block(disc* d, uint32_t n)
     return 0;
   off = rd32(e);
   len = rd16(e + 4);
-  if (len == 0 || len > RA_PS1_BLOCK_BYTES)
+  if (len == 0 || len > RA_PS1_BLOCK_BYTES) {
+    LOG("ps1: block %u: bad index entry (offset 0x%08X, length %u)", (unsigned)n, (unsigned)off, (unsigned)len);
     return 0;
+  }
   if (len == RA_PS1_BLOCK_BYTES) {      /* stored as is */
     if (read_at(d->fd, d->data_pos + off, d->block, (int)len) != (int)len)
       return 0;
@@ -69,8 +77,12 @@ static int load_block(disc* d, uint32_t n)
     if (read_at(d->fd, d->data_pos + off, d->comp, (int)len) != (int)len)
       return 0;
     got = d->inflate(d->block, RA_PS1_BLOCK_BYTES, d->comp, len);
-    if (got <= 0)
+    if (got <= 0) {
+      LOG("ps1: block %u: inflate failed (%d, %u bytes in)", (unsigned)n, got, (unsigned)len);
       return 0;
+    }
+    if ((uint32_t)got != RA_PS1_BLOCK_BYTES)
+      LOG("ps1: block %u: inflated to %d bytes", (unsigned)n, got);
     d->block_bytes = (uint32_t)got;
   }
   d->cur_block = (int32_t)n;
@@ -103,8 +115,11 @@ static int detect_header(disc* d)
     d->header = 24;
   else if (memcmp(raw + 17, "CD001", 5) == 0)
     d->header = 16;
-  else
+  else {
+    LOG("ps1: no CD001 in sector 16");
     return 0;
+  }
+  LOG("ps1: data at byte %u of each sector", (unsigned)d->header);
   return 1;
 }
 
@@ -188,6 +203,7 @@ static int init_file_info(file_info* info, disc* d)
 }
 
 static file_info s_info;   /* 2 KB: keep it off the thread stack */
+static int s_listed;
 
 static uint32_t find_file_sector(disc* d, const char* path, uint32_t* size)
 {
@@ -219,14 +235,38 @@ static uint32_t find_file_sector(disc* d, const char* path, uint32_t* size)
   }
 
   filename_length = (uint32_t)strlen(path);
+  if (s_log && !s_listed) {
+    file_info save = *info;
+    char names[160];
+    uint32_t used = 0, count = 0;
+    names[0] = 0;
+    s_listed = 1;
+    while (find_next_file(info, d)) {
+      uint32_t k = info->filename_length;
+      count++;
+      if (k == 1 && (unsigned char)info->filename[0] <= 1)
+        continue;
+      if (used + k + 2 < sizeof(names)) {
+        memcpy(names + used, info->filename, k);
+        used += k;
+        names[used++] = ' ';
+        names[used] = 0;
+      }
+    }
+    LOG("ps1: directory has %u entries: %s", (unsigned)count, names);
+    *info = save;
+    info->read_ptr = NULL;
+  }
   while (find_next_file(info, d)) {
     if ((info->filename_length == filename_length || info->filename[filename_length] == ';') &&
         ncasecmp(info->filename, path, filename_length) == 0) {
       uint32_t sector;
       get_sector_and_size(info, &sector, size);
+      LOG("ps1: %s at sector %u", path, (unsigned)sector);
       return sector;
     }
   }
+  LOG("ps1: %s not found", path);
   return 0;
 }
 
@@ -244,6 +284,14 @@ static uint32_t find_executable(disc* d, char exe_name[], uint32_t exe_name_size
 
   size = read_sector(d, sector, buffer, sizeof(buffer) - 1);
   buffer[size] = '\0';
+  {
+    char first[64];
+    uint32_t k;
+    for (k = 0; k < sizeof(first) - 1 && buffer[k] && buffer[k] != '\n'; k++)
+      first[k] = (buffer[k] >= ' ' && buffer[k] < 127) ? (char)buffer[k] : '?';
+    first[k] = 0;
+    LOG("ps1: SYSTEM.CNF (%u bytes read) starts: %s", (unsigned)size, first);
+  }
 
   sector = 0;
   for (ptr = (char*)buffer; *ptr; ++ptr) {
@@ -327,6 +375,7 @@ int ra_hash_ps1_pbp(const char* pbp_path, ra_inflate_fn inflate, uint8_t* work,
 
   memset(info, 0, sizeof(*info));
   memset(&d, 0, sizeof(d));
+  s_listed = 0;
   d.comp = work;
   d.block = work + RA_PS1_BLOCK_BYTES;
   d.cur_block = -1;
@@ -394,8 +443,12 @@ int ra_hash_ps1_pbp(const char* pbp_path, ra_inflate_fn inflate, uint8_t* work,
       rc = RA_HASH_ERR_READ;
       goto out;
     }
-    if (memcmp(buffer, "PS-X EXE", 7) == 0)
+    if (memcmp(buffer, "PS-X EXE", 7) == 0) {
       size = rd32(buffer + 28) + 2048;
+      info->text_addr = rd32(buffer + 24);
+      if (read_sector(&d, sector + 1, info->text_head, sizeof(info->text_head)) == sizeof(info->text_head))
+        info->have_text = 1;
+    }
   }
 
   info->step = 7;

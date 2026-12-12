@@ -22,6 +22,7 @@
 #include <pspiofilemgr.h>
 #include <pspdisplay.h>
 #include <pspsysmem_kernel.h>
+#include <psputilsforkernel.h>
 #include <psprtc.h>
 #include <systemctrl.h>
 #include <string.h>
@@ -29,6 +30,7 @@
 #include <stdio.h>
 
 #include "ra_hash.h"
+#include "ra_hash_ps1.h"
 #include "usb_link.h"
 #include "agent.h"
 #include "notice.h"
@@ -38,7 +40,7 @@
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.1.0"
+#define VERSION_STR "1.2.0-beta1"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -60,6 +62,13 @@ static uint8_t s_rx[1024];
 #define USER_RAM_START 0x00800000u
 static const uint32_t s_mem_end = 0x02000000u;
 static uint32_t s_rejected;
+
+/* PS1 games (POPS): the 2 MB of PS1 RAM are at PSP 0x09800000
+ * (found on a PSP-3000 with ARK-5: tools/popstest/README.md). */
+#define PS1_RAM      0x09800000u
+#define PS1_RAM_SIZE 0x00200000u
+static int s_ps1;
+static ra_ps1_info s_ps1_info;
 static uint8_t s_tx[4096] __attribute__((aligned(64))); /* header + payload in one USB write */
 
 /* ---------------- log file ---------------- */
@@ -105,6 +114,18 @@ int agent_mem_read(uint32_t ra_addr, uint8_t* dst, uint32_t n)
    * (0x08xxxxxx / 0x09xxxxxx) without masking it: emulators read such an
    * address as a PSP address. Do the same: an address with bit 27 set is
    * already a PSP address (cached, uncached 0x48.. or kernel 0x88.. mirror). */
+  if (s_ps1) {
+    /* PS1 RAM only; the scratchpad (RA 0x200000) is not mapped yet */
+    if (n == 0 || n > 16 || ra_addr >= PS1_RAM_SIZE || n > PS1_RAM_SIZE - ra_addr) {
+      s_rejected++;
+      return 0;
+    }
+    src = (const volatile uint8_t*)(PS1_RAM + ra_addr);
+    for (i = 0; i < n; i++)
+      dst[i] = src[i];
+    return 1;
+  }
+
   if (ra_addr & 0x08000000u)
     ra_addr = (ra_addr & 0x3FFFFFFFu) - 0x08000000u;
 
@@ -205,6 +226,104 @@ static int ends_with_pbp(const char* path)
          (path[2] == 'B' || path[2] == 'b') && (path[3] == 'P' || path[3] == 'p');
 }
 
+static int ps1_inflate(uint8_t* dst, uint32_t dst_size, const uint8_t* src, uint32_t src_size)
+{
+  (void)src_size;
+  return sceKernelDeflateDecompress(dst, dst_size, src, NULL);
+}
+
+static void ps1_hash_log(const char* line)
+{
+  log_str(line);
+  log_str("\r\n");
+}
+
+/* A PS1 game started from an EBOOT.PBP under POPS. */
+static void identify_ps1(const char* file)
+{
+  unsigned t0 = sceKernelGetSystemTimeLow(), t1;
+  int rc = RA_HASH_ERR_OPEN;
+  SceUID blk = sceKernelAllocPartitionMemory(2, "RAAgentPs1Hash", PSP_SMEM_High, RA_PS1_WORK_BYTES, NULL);
+
+  ra_sfo_read_string(file, 1, "DISC_ID", s_serial, sizeof(s_serial));
+  ra_sfo_read_string(file, 1, "TITLE", s_title, sizeof(s_title));
+  ra_sfo_read_string(file, 1, "DISC_VERSION", s_version, sizeof(s_version));
+
+  log_line("=== PSP for xeRAbora v", VERSION_STR " (PS1 game) ===");
+  log_line("title:    ", s_title);
+  log_line("serial:   ", s_serial);
+  log_line("file:     ", file);
+  if (blk >= 0) {
+    ra_hash_ps1_set_log(ps1_hash_log);
+    rc = ra_hash_ps1_pbp(file, ps1_inflate, (uint8_t*)sceKernelGetBlockHeadAddr(blk), s_hash, &s_ps1_info);
+    ra_hash_ps1_set_log(NULL);
+    sceKernelFreePartitionMemory(blk);
+  } else {
+    sprintf(s_line, "PS1 hash: no memory (0x%08X)\r\n", blk);
+    log_str(s_line);
+  }
+  t1 = sceKernelGetSystemTimeLow();
+  if (!s_serial[0])
+    strcpy(s_serial, s_ps1_info.disc_id);
+  if (rc == RA_HASH_OK) {
+    log_line("RA hash:  ", s_hash);
+    sprintf(s_line, "boot file: %s, %u bytes hashed\r\n", s_ps1_info.exe_name, (unsigned)s_ps1_info.exe_bytes);
+    log_str(s_line);
+  } else {
+    sprintf(s_line, "RA hash:  ERROR %d at step %d\r\n", rc, s_ps1_info.step);
+    log_str(s_line);
+    strcpy(s_hash, "error");
+  }
+  sprintf(s_line, "hash time: %u ms, model: %d\r\n", (t1 - t0) / 1000, sceKernelGetModel());
+  log_str(s_line);
+}
+
+/* Achievements must not see what the PS1 loader leaves in memory: wait
+ * until the game's own code is where its header says it goes. */
+static void wait_ps1_code(void)
+{
+  unsigned t0 = sceKernelGetSystemTimeLow(), waited;
+  uint32_t at = s_ps1_info.text_addr & 0x001FFFFFu;
+  int seen = 0;
+
+  if (!s_ps1_info.have_text || at + sizeof(s_ps1_info.text_head) > PS1_RAM_SIZE) {
+    log_str("PS1: no code to wait for, waiting 20 s\r\n");
+    sceKernelDelayThread(20 * 1000 * 1000);
+    return;
+  }
+  while (sceKernelGetSystemTimeLow() - t0 < 60u * 1000 * 1000) {
+    const volatile uint8_t* p = (const volatile uint8_t*)(PS1_RAM + at);
+    uint32_t i;
+    for (i = 0; i < sizeof(s_ps1_info.text_head); i++)
+      if (p[i] != s_ps1_info.text_head[i])
+        break;
+    if (i == sizeof(s_ps1_info.text_head)) {
+      seen = 1;
+      break;
+    }
+    sceKernelDelayThread(250 * 1000);
+  }
+  waited = (sceKernelGetSystemTimeLow() - t0) / 1000;
+  sprintf(s_line, seen ? "PS1: game code in memory after %u ms (0x%06X)\r\n"
+                       : "PS1: game code not seen in %u ms (0x%06X), starting anyway\r\n",
+          waited, (unsigned)at);
+  log_str(s_line);
+  sceKernelDelayThread(2 * 1000 * 1000);   /* let it set up its data */
+}
+
+/* Under POPS the system does not load the USB bus driver. */
+static void load_usb_driver(void)
+{
+  int rc, status = 0;
+  SceUID mod;
+  if (sceKernelFindModuleByName("sceUSB_Driver") != NULL)
+    return;
+  mod = sceKernelLoadModule("flash0:/kd/usb.prx", 0, NULL);
+  rc = mod < 0 ? mod : sceKernelStartModule(mod, 0, NULL, &status, NULL);
+  sprintf(s_line, "usb: load flash0:/kd/usb.prx -> 0x%08X\r\n", rc);
+  log_str(s_line);
+}
+
 static void identify_game(void)
 {
   const char* init_file = sceKernelInitFileName();
@@ -213,6 +332,10 @@ static void identify_game(void)
 
   if (!init_file)
     init_file = "";
+  if (s_ps1) {
+    identify_ps1(init_file);
+    return;
+  }
   is_pbp = ends_with_pbp(init_file) && strncmp(init_file, "disc0:", 6) != 0;
 
   sceKernelDelayThread(1000 * 1000); /* let the game mount disc0: */
@@ -994,12 +1117,21 @@ static int agent_thread(SceSize args, void* argp)
 
   (void)args; (void)argp;
 
+  s_ps1 = agent_ps1 = (sceKernelInitKeyConfig() == PSP_INIT_KEYCONFIG_POPS);
   identify_game();
+  log_flush();
+  if (s_ps1) {
+    wait_ps1_code();
+    log_str("readable RA range: 0x000000 - 0x1FFFFF (PS1 RAM at 0x09800000)\r\n");
+  } else {
+    log_str("readable RA range: 0x00800000 - 0x02000000 (user RAM)\r\n");
+  }
   hook_display();
   chime_start();
-  log_str("readable RA range: 0x00800000 - 0x02000000 (user RAM)\r\n");
   log_flush();
 
+  if (s_ps1)
+    load_usb_driver();
   rc = usb_link_start(report, sizeof(report));
   log_str(report);
   log_str(rc < 0 ? "USB: FAILED (offline recording still works)\r\n" : "USB: ready, waiting for the Mac\r\n");

@@ -28,8 +28,15 @@ typedef struct {
   char exe_name[64];     /* the boot executable, as hashed */
   char disc_id[16];      /* from the PSISOIMG header, e.g. "SCUS94228" */
   uint32_t exe_bytes;    /* bytes of the executable that were hashed */
+  uint32_t text_addr;    /* PS-X EXE: where its code loads in PS1 memory */
+  uint8_t text_head[32]; /* PS-X EXE: the first bytes of that code */
+  int have_text;         /* text_addr and text_head are set */
   int step;              /* where an error stopped, 0 when it did not */
 } ra_ps1_info;
+
+/* Optional: called with each step, for a log. NULL for none. */
+typedef void (*ra_ps1_log_fn)(const char* line);
+void ra_hash_ps1_set_log(ra_ps1_log_fn fn);
 
 /* work: RA_PS1_WORK_BYTES, 4-byte aligned. Returns RA_HASH_OK (0) or < 0
  * (the RA_HASH_ERR_* codes of ra_hash.h). */

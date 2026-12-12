@@ -134,6 +134,7 @@ static void write_file(const char* path, const void* data, size_t n)
 }
 
 static void on_error(const char* m) { printf("        rcheevos: %s\n", m); }
+static void on_log(const char* m) { printf("        log: %s\n", m); }
 
 static uint8_t s_work[RA_PS1_WORK_BYTES] __attribute__((aligned(64)));
 
@@ -176,6 +177,7 @@ int main(void)
 
   rc_hash_init_default_cdreader();
   rc_hash_init_error_message_callback(on_error);
+  if (getenv("PS1LOG")) ra_hash_ps1_set_log(on_log);
 
   printf("PS1 EBOOT.PBP hash vs rcheevos:\n");
 

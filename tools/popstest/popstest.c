@@ -103,6 +103,14 @@ static int psp_inflate(uint8_t* dst, uint32_t dst_size, const uint8_t* src, uint
   return sceKernelDeflateDecompress(dst, dst_size, src, NULL);
 }
 
+static void hash_log_line(const char* line)
+{
+  log_str(line);
+  log_str("\r\n");
+  if (s_len > (int)sizeof(s_log) - 512)
+    log_flush();
+}
+
 static void log_hash(const char* file)
 {
   char hash[33] = "";
@@ -115,6 +123,7 @@ static void log_hash(const char* file)
     log_str(s_line);
     return;
   }
+  ra_hash_ps1_set_log(hash_log_line);
   t0 = now_ms();
   rc = ra_hash_ps1_pbp(file, psp_inflate, (uint8_t*)sceKernelGetBlockHeadAddr(blk), hash, &info);
   sceKernelFreePartitionMemory(blk);

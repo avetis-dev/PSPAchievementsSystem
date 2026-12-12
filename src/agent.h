@@ -37,6 +37,9 @@
  * Return 1 if the whole range is valid memory, 0 otherwise (dst untouched). */
 int  agent_mem_read(uint32_t ra_addr, uint8_t* dst, uint32_t n);
 
+/* Set by the platform for a PS1 game (POPS): pointers are PS1 addresses. */
+extern int agent_ps1;
+
 /* Send one frame to the Mac. Return < 0 if the link is down. */
 int  agent_send(const char tag[4], const void* payload, uint32_t len);
 
