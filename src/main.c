@@ -40,7 +40,7 @@
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.2.0-beta3"
+#define VERSION_STR "1.2.0-beta4"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -87,10 +87,59 @@ static void log_line(const char* key, const char* value)
   log_str("\r\n");
 }
 
+/* ---- the game's save screen: no memory stick writes of ours meanwhile ----
+ * sceUtilitySavedata writes the Memory Stick; our appends to the recording,
+ * the log or the set at the same time froze a PSP (Gran Turismo, issue #9). */
+static volatile int s_savedata;            /* the save utility is running */
+static volatile unsigned s_savedata_end;   /* when it was shut down */
+static int (*s_orig_sd_init)(void*);
+static int (*s_orig_sd_shut)(void);
+
+static int sd_init_hook(void* params)
+{
+  s_savedata = 1;
+  return s_orig_sd_init(params);
+}
+
+static int sd_shut_hook(void)
+{
+  int rc = s_orig_sd_shut();
+  s_savedata_end = sceKernelGetSystemTimeLow();
+  s_savedata = 0;
+  return rc;
+}
+
+/* true while the game saves, and 3 s after */
+static int ms_busy(void)
+{
+  return s_savedata || (s_savedata_end && sceKernelGetSystemTimeLow() - s_savedata_end < 3u * 1000 * 1000);
+}
+
+static void wait_ms_free(void)
+{
+  while (ms_busy())
+    sceKernelDelayThread(100 * 1000);
+}
+
+static int hook_savedata(void)
+{
+  u32 init = sctrlHENFindFunction("sceUtility_Driver", "sceUtility", 0x50C4CD57);
+  u32 shut = sctrlHENFindFunction("sceUtility_Driver", "sceUtility", 0x9790B33C);
+  if (!init || !shut)
+    return 0;
+  s_orig_sd_init = (int (*)(void*))init;
+  s_orig_sd_shut = (int (*)(void))shut;
+  sctrlHENPatchSyscall((void*)init, sd_init_hook);
+  sctrlHENPatchSyscall((void*)shut, sd_shut_hook);
+  return 1;
+}
+
 static void log_flush(void)
 {
   static const char* paths[] = { "ms0:/SEPLUGINS/pspforxerabora/log.txt", "ef0:/SEPLUGINS/pspforxerabora/log.txt" };
   int i;
+  if (ms_busy())
+    return;               /* keep the lines; they go out after the save */
   for (i = 0; i < 2; i++) {
     SceUID fd = sceIoOpen(paths[i], PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
     if (fd >= 0) {
@@ -771,6 +820,7 @@ static int writer_thread(SceSize args, void* argp)
   for (;;) {
     int w;
     sceKernelWaitSema(s_write_sema, 1, NULL);
+    wait_ms_free();   /* the game is saving: the buffers wait (frames may drop) */
     for (w = 0; w < 2; w++) {
       if (s_job_which[w] == w) {
         /* open, append, close: a power-off loses at most this buffer */
@@ -835,7 +885,7 @@ static void on_offline_unlock(const offach_info* a)
 
   /* remember it, so the card does not show again before the next sync */
   shown_path(path);
-  fd = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
+  fd = ms_busy() ? -1 : sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
   if (fd >= 0) {
     sceIoWrite(fd, &a->id, 4);
     sceIoClose(fd);
@@ -869,7 +919,31 @@ static int offline_cards_start(void)
   }
   total = OFFACH_HEADER + (head[8] | head[9] << 8 | head[10] << 16 | (uint32_t)head[11] << 24);
 
+  {
+    SceUID off = sceIoOpen(RA_DIR "/nocards.txt", PSP_O_RDONLY, 0);
+    if (off >= 0) {
+      sceIoClose(off);
+      sceIoClose(fd);
+      log_str("offline cards: off (nocards.txt)\r\n");
+      return 0;
+    }
+  }
   heap = heap_open();
+  if (heap && heap < total + total / 2) {
+    heap_close();   /* a big set: the kernel heap is too small, try the game memory */
+    heap = 0;
+  }
+  if (!heap) {
+    /* the records (read, then freed) plus the parsed rules: about 3x the text */
+    uint32_t want = (total * 3 + 64 * 1024 + 0xFFFF) & ~0xFFFFu;
+    if (want > 2u * 1024 * 1024)
+      want = 2u * 1024 * 1024;
+    heap = heap_open_user(want, 4u * 1024 * 1024);
+    sprintf(s_line, "offline cards: kernel memory too small; %u KB of game memory %s (%u KB free)\r\n",
+            (unsigned)(want / 1024), heap ? "used" : "not available",
+            (unsigned)(sceKernelPartitionMaxFreeMemSize(2) / 1024));
+    log_str(s_line);
+  }
   if (!heap) {
     sceIoClose(fd);
     log_str("offline cards: no memory for the rules\r\n");
@@ -969,6 +1043,7 @@ static int set_copy_thread(SceSize args, void* argp)
   (void)args; (void)argp;
   sprintf(src, "host0:/sets/%s.set", s_set_hash);
   sprintf(dst, SET_DIR "/%s.set", s_set_hash);
+  wait_ms_free();
   s_set_step = s_set_rc = 0;
   buf = (uint8_t*)rec_alloc(16 * 1024);
   in = sceIoOpen(src, PSP_O_RDONLY, 0);
@@ -1277,6 +1352,8 @@ static int agent_thread(SceSize args, void* argp)
     log_str("readable RA range: 0x00800000 - 0x02000000 (user RAM)\r\n");
   }
   hook_display();
+  log_str(hook_savedata() ? "savedata: memory stick writes pause while the game saves\r\n"
+                          : "savedata: hook not found\r\n");
   chime_start();
   if (s_ps1) {
     start_card_poll();
