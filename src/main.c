@@ -40,7 +40,7 @@
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.2.0-beta8"
+#define VERSION_STR "1.2.0-beta9"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -671,15 +671,24 @@ static uint32_t* ge_end(uint32_t* p)
   return p;
 }
 
-/* sceSuspendForUser: the 4 MB "volatile" memory at 0x08400000, free in most
- * games while they run (GTA VCS leaves no room for a screen copy elsewhere) */
+/* Where the screen copy (512 x 272 x up to 4 bytes) can live, tried in order:
+ *  1. the game's user memory,
+ *  2. the 4 MB "volatile" memory (sceSuspendForUser), when the game left it free,
+ *  3. kernel memory,
+ *  4. video memory above 2 MB: PSP-2000/3000 have 4 MB, games use the lower 2,
+ *  5. video memory above 2 MB after switching the GPU to its 4 MB mode.
+ * GTA VCS leaves 109 KB of user memory and holds the volatile memory. */
 static int (*s_vmem_trylock)(int, void**, int*);
 static int (*s_vmem_unlock)(int);
-static int s_own_kind;                  /* 1: user partition block, 2: volatile memory */
-static unsigned s_own_p2_free;
+static unsigned (*s_edram_getsize)(void);
+static int (*s_edram_setsize)(int);
+static int s_own_kind;                  /* 1 user, 2 volatile, 3 vram, 4 kernel, 5 vram after 4 MB mode */
 static int s_own_used;                  /* the memory the last copy used, for the log */
+static int s_own_edram_set;             /* we switched the GPU to 4 MB: back to 2 MB when done */
+static char s_own_mem[160];             /* what was free, for the log */
+static uint32_t s_own_lists[2 * OWN_LIST_WORDS] __attribute__((aligned(64)));
 
-static void own_find_vmem(void)
+static void own_find_funcs(void)
 {
   static const char* const mods[] = { "sceSystemMemoryManager", "sceSuspend", "scePower_Service" };
   int i;
@@ -689,50 +698,93 @@ static void own_find_vmem(void)
   }
   if (!s_vmem_unlock)
     s_vmem_trylock = 0;
+  s_edram_getsize = (unsigned (*)(void))sctrlHENFindFunction("sceGE_Manager", "sceGe_user", 0x1F6752AD);
+  s_edram_setsize = (int (*)(int))sctrlHENFindFunction("sceGE_Manager", "sceGe_driver", 0x5BAA5439);
 }
 
 static int own_alloc(void)
 {
-  uint32_t size = OWN_W * OWN_H * 4 + 2 * OWN_LIST_WORDS * 4 + 128, base = 0;
+  uint32_t need = OWN_W * OWN_H * 4 + 64, base = 0;
+  unsigned edram;
+  int rc;
+  void* ptr = 0;
+  int got = 0;
+
+  if (!s_edram_getsize && !s_vmem_trylock)
+    own_find_funcs();
   s_own_kind = 0;
-  s_own_blk = sceKernelAllocPartitionMemory(2, "RAAgentScreen", PSP_SMEM_High, size, NULL);
+  s_own_lists[0] = 0;
+  edram = s_edram_getsize ? s_edram_getsize() : 0;
+
+  /* 1. user memory */
+  s_own_blk = sceKernelAllocPartitionMemory(2, "RAAgentScreen", PSP_SMEM_High, need, NULL);
   if (s_own_blk >= 0) {
     base = (uint32_t)sceKernelGetBlockHeadAddr(s_own_blk);
     s_own_kind = 1;
-  } else {
-    void* ptr = 0;
-    int got = 0, rc;
-    s_own_p2_free = (unsigned)sceKernelPartitionMaxFreeMemSize(2);
-    s_own_err = s_own_blk;
-    s_own_blk = -1;
-    if (!s_vmem_trylock)
-      own_find_vmem();
-    rc = s_vmem_trylock ? s_vmem_trylock(0, &ptr, &got) : (int)0x80000001;
-    if (rc != 0 || !ptr || got < (int)size) {
-      if (rc == 0 && ptr)
-        s_vmem_unlock(0);
-      s_own_err = rc ? rc : (int)0x80000002;
-      return 0;
-    }
+    goto done;
+  }
+  /* 2. volatile memory */
+  rc = s_vmem_trylock ? s_vmem_trylock(0, &ptr, &got) : (int)0x80000001;
+  if (rc == 0 && ptr && got >= (int)need) {
     base = (uint32_t)ptr;
     s_own_kind = 2;
-    s_own_blk = 0;                      /* "have memory" marker */
-    s_own_err = 0;
+    goto done;
   }
+  if (rc == 0 && ptr)
+    s_vmem_unlock(0);
+  /* 3. kernel memory */
+  s_own_blk = sceKernelAllocPartitionMemory(1, "RAAgentScreen", PSP_SMEM_High, need, NULL);
+  if (s_own_blk >= 0) {
+    base = (uint32_t)sceKernelGetBlockHeadAddr(s_own_blk);
+    s_own_kind = 4;
+    goto done;
+  }
+  /* 4. upper video memory, when the GPU is already in 4 MB mode */
+  if (sceKernelGetModel() >= 1 && edram >= 0x400000) {
+    base = 0x04200000u;
+    s_own_kind = 3;
+    goto done;
+  }
+  /* 5. switch the GPU to 4 MB of video memory */
+  if (sceKernelGetModel() >= 1 && s_edram_setsize && edram == 0x200000 &&
+      s_edram_setsize(0x400000) >= 0 && s_edram_getsize() >= 0x400000) {
+    s_own_edram_set = 1;
+    base = 0x04200000u;
+    s_own_kind = 5;
+    goto done;
+  }
+done:
+  snprintf(s_own_mem, sizeof(s_own_mem),
+           "screen copy memory: user %u KB, kernel %u KB, volatile %s, video %u KB%s, used %d\r\n",
+           (unsigned)sceKernelPartitionMaxFreeMemSize(2) / 1024, (unsigned)sceKernelPartitionMaxFreeMemSize(1) / 1024,
+           !s_vmem_trylock ? "not found" : s_own_kind == 2 ? "ours" : "busy",
+           edram / 1024, s_edram_setsize ? "" : " (no 4 MB switch)", s_own_kind);
+  if (!s_own_kind) {
+    s_own_blk = -1;
+    s_own_err = 0x80000003;
+    return 0;
+  }
+  if (s_own_kind != 1 && s_own_kind != 4)
+    s_own_blk = 0;                      /* "have memory" marker */
   s_own_used = s_own_kind;
+  s_own_err = 0;
   base = (base + 63) & ~63u;
   s_own_fb = (void*)base;
-  s_own_full = (uint32_t*)(base + OWN_W * OWN_H * 4);
-  s_own_parts = s_own_full + OWN_LIST_WORDS;
+  s_own_full = s_own_lists;
+  s_own_parts = s_own_lists + OWN_LIST_WORDS;
   return 1;
 }
 
 static void own_free(void)
 {
-  if (s_own_kind == 1)
+  if (s_own_kind == 1 || s_own_kind == 4)
     sceKernelFreePartitionMemory(s_own_blk);
   else if (s_own_kind == 2)
     s_vmem_unlock(0);
+  else if (s_own_kind == 5 && s_own_edram_set && s_edram_setsize) {
+    s_edram_setsize(0x200000);
+    s_own_edram_set = 0;
+  }
   s_own_kind = 0;
   s_own_blk = -1;
 }
@@ -755,7 +807,9 @@ static void own_build(void* src, int bw, int fmt)
   p = ge_copy(p, s, d, bw, fmt, cx + cw, cy, 480 - cx - cw, ch);           /* right of it */
   p = ge_copy(p, s, d, bw, fmt, 0, cy + ch, 480, 272 - cy - ch);           /* below it */
   ge_end(p);
-  sceKernelDcacheWritebackInvalidateRange((void*)((uint32_t)s_own_fb & ~63u), OWN_W * OWN_H * 4 + 2 * OWN_LIST_WORDS * 4);
+  sceKernelDcacheWritebackInvalidateRange(s_own_lists, sizeof(s_own_lists));
+  if (((uint32_t)s_own_fb & 0x0F000000u) != 0x04000000u)     /* RAM, not video memory */
+    sceKernelDcacheWritebackInvalidateRange(s_own_fb, OWN_W * OWN_H * 4);
 }
 
 /* our last GPU list is still queued or drawing */
@@ -845,9 +899,14 @@ static void card_report(void)
   if (notice_report(line, sizeof(line))) {
     log_str(line);
     if (s_own_copies || s_own_failed) {
-      sprintf(line, "screen copy: shown %u times, %u GPU copies, memory %s, error 0x%08X%s (user free %u KB)\r\n",
-              s_own_shown, s_own_copies, s_own_used == 2 ? "volatile" : s_own_used == 1 ? "user" : "-",
-              (unsigned)s_own_err, s_own_failed ? ", off" : "", s_own_p2_free / 1024);
+      static const char* const kinds[] = { "-", "user", "volatile", "video", "kernel", "video (4 MB mode)" };
+      if (s_own_mem[0]) {
+        log_str(s_own_mem);
+        s_own_mem[0] = 0;
+      }
+      sprintf(line, "screen copy: shown %u times, %u GPU copies, memory %s, error 0x%08X%s\r\n",
+              s_own_shown, s_own_copies, kinds[s_own_used < 6 ? s_own_used : 0],
+              (unsigned)s_own_err, s_own_failed ? ", off" : "");
       log_str(line);
       s_own_copies = s_own_shown = 0;
     }
