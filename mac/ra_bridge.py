@@ -252,7 +252,16 @@ def notify(title, text, sound=False):
         except Exception:  # noqa: BLE001 - a notification must never stop the bridge
             pass
         return
-    if not NOTIFY or sys.platform != "darwin":
+    if not NOTIFY:
+        return
+    if sys.platform.startswith("linux"):
+        try:  # desktop notification, if notify-send (libnotify) is installed
+            subprocess.Popen(["notify-send", "-a", title, title, text],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+        return
+    if sys.platform != "darwin":
         return
     def q(t):
         return t.replace("\\", "\\\\").replace('"', '\\"')
@@ -1123,7 +1132,7 @@ def main():
     ap.add_argument("--client", default="127.0.0.1:18194", help="xeRAbora client address")
     ap.add_argument("--usb", default=f"{USB_HOST}:{USB_PORT}", help="usbhostfs_pc channel 4")
     ap.add_argument("--log", action="store_true", help="plain log lines (for a log file)")
-    ap.add_argument("--notify", action="store_true", help="macOS notifications")
+    ap.add_argument("--notify", action="store_true", help="desktop notifications (macOS; Linux with notify-send)")
     ap.add_argument("--test-file", help="show a test notice on the PSP when this file appears")
     ap.add_argument("--recordings", help="folder the PSP copies offline recordings to (host0:/recordings)")
     ap.add_argument("--replay-speed", type=int, default=10, help="offline replay speed (x real time)")

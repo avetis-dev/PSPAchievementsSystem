@@ -1,0 +1,3 @@
+# PSP for xeRAbora: let the logged-in user talk to the PSP over USB (usbhostfs, "PSP Type B")
+# Install:  sudo cp 99-psp-for-xerabora.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger
+SUBSYSTEM=="usb", ATTR{idVendor}=="054c", ATTR{idProduct}=="01c9", MODE="0666", TAG+="uaccess"

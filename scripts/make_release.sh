@@ -24,6 +24,8 @@ RetroAchievements on a real PSP, through the xeRAbora client.
 1. Copy the PSP folder to the root of your memory stick.
 2. Add this line to ms0:/SEPLUGINS/PLUGINS.TXT and restart the PSP:
      game, ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx, on
+   For PS1 games (EBOOT.PBP), add this line too:
+     pops, ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx, on
 $3
 
 Full guide: https://github.com/avetis-dev/PSPAchievementsSystem
@@ -47,6 +49,21 @@ mkdir -p "$OUT/mac"
 ( cd "$ROOT/mac" && cp -R "PSP for xeRAbora.app" ra_bridge.py lang.py setup_mac.sh \
     usbhostfs usbhostfs_pc libusb-1.0.30.tar.bz2 "$OUT/mac/" )
 chmod +x "$OUT/mac/setup_mac.sh" "$OUT/mac/PSP for xeRAbora.app/Contents/MacOS/launcher"
+pack "$NAME"
+
+# ---- Linux: the bridge and the USB link's source; setup_linux.sh builds it on the user's computer
+NAME="PSP-for-xeRAbora-$VERSION-Linux"
+OUT="$ROOT/dist/$NAME"
+rm -rf "$OUT"
+common "$OUT" "Linux" "3. Put the Linux build of the xeRAbora client (2.5.0 or newer, from
+   github.com/hacan359/xerabora/releases) into the linux folder.
+4. Run:  bash linux/psp-for-xerabora.sh
+   The first start builds the USB link (needs gcc and make) and offers to
+   install a udev rule so the PSP works without root."
+mkdir -p "$OUT/linux"
+( cd "$ROOT/mac" && cp -R ra_bridge.py lang.py usbhostfs usbhostfs_pc libusb-1.0.30.tar.bz2 "$OUT/linux/" )
+( cd "$ROOT/linux" && cp psp-for-xerabora.sh setup_linux.sh 99-psp-for-xerabora.rules "$OUT/linux/" )
+chmod +x "$OUT/linux/psp-for-xerabora.sh" "$OUT/linux/setup_linux.sh"
 pack "$NAME"
 
 # ---- Windows

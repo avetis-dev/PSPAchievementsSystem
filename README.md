@@ -68,11 +68,11 @@ not part of this release.
 - A PSP with custom firmware (tested: PSP-3000 with ARK-5).
 - Your games as `.iso`, `.cso` or the original UMD.
 - A USB cable for the PSP.
-- A Windows PC (tested: Windows 10) or a Mac (tested: Intel MacBook Pro
-  with macOS Tahoe).
+- A Windows PC (tested: Windows 10), a Mac (tested: Intel MacBook Pro
+  with macOS Tahoe) or a Linux PC (new in 1.2.0).
 - The **xeRAbora client 2.5.0 or newer** (older versions do not work with
   this release): on Windows, `xerabora.exe` 2.5.0 is already in the zip.
-  On the Mac, get `xerabora-macos` from the
+  On the Mac or Linux, get the client for your system from the
   [xeRAbora releases](https://github.com/hacan359/xerabora/releases).
 - A [RetroAchievements](https://retroachievements.org) account.
 
@@ -92,11 +92,13 @@ in Documents):
 |---|---|---|
 | Windows | `PSP-for-xeRAbora-<version>-Windows.zip` | `PSP` folder, `windows` folder with the app **and the xeRAbora client** (`xerabora.exe`) |
 | Mac | `PSP-for-xeRAbora-<version>-Mac.zip` | `PSP` folder, `mac` folder with the app |
+| Linux | `PSP-for-xeRAbora-<version>-Linux.zip` | `PSP` folder, `linux` folder with the start script |
 
 On the Mac, also download `xerabora-macos` from the
 [xeRAbora releases](https://github.com/hacan359/xerabora/releases)
 (**2.5.0 or newer**; older versions do not work) and put it into the
-`mac` folder.
+`mac` folder. On Linux, put the Linux build of the xeRAbora client
+(2.5.0 or newer) into the `linux` folder.
 
 ### 2. Put the plugin on the PSP
 
@@ -147,16 +149,24 @@ next to them.
 minute or two while it builds the USB link. If macOS offers to install
 the Command Line Tools, accept, then start the app again.
 
+**Linux:** you need `python3`, a C compiler and `make` (and, if you have
+it, your distribution's libusb-1.0 development package; otherwise a
+bundled copy is built). The first start of `linux/psp-for-xerabora.sh`
+builds the USB link and asks to install a udev rule with `sudo`, so the
+PSP works without root. Say yes, then unplug and plug in the PSP.
+
 ### 5. Play
 
-1. Start the app: **`PSP for xeRAbora.exe`** in the `windows` folder, or
-   **`PSP for xeRAbora`** in the `mac` folder. The first time, Windows may
+1. Start the app: **`PSP for xeRAbora.exe`** in the `windows` folder,
+   **`PSP for xeRAbora`** in the `mac` folder, or on Linux, in a terminal:
+   `bash linux/psp-for-xerabora.sh` (the log shows there; Ctrl+C stops it). The first time, Windows may
    say it protected your PC: press **More info → Run anyway** (the app is
    new and not code-signed).
 2. Plug in the PSP and start a game. The app finds the game, loads its
    achievements and tells you *achievements are on*.
 
-**Check:** press **Test notification** in the app's window. A test
+**Check:** press **Test notification** in the app's window (on Linux:
+`touch linux/logs/.test`). A test
 banner with a chime shows on the PSP. Achievements now unlock on your
 profile and on the PSP screen. **Stop** turns everything off.
 
