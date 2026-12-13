@@ -606,6 +606,22 @@ void notice_after_gpu(void)
   unlock_card();
 }
 
+int notice_hook_age(void) { return s_hook_age; }
+
+void notice_card_rect(int* x, int* y, int* w, int* h)
+{
+  *x = CARD_X; *y = CARD_Y; *w = CARD_W; *h = CARD_H;
+}
+
+void notice_put_into(void* top, int bw, int fmt)
+{
+  if (!notice_active() || !lock_card())
+    return;
+  put_card(top, bw, fmt);
+  s_last_top = top;
+  unlock_card();
+}
+
 void notice_draw(void)
 {
   void* top = 0;

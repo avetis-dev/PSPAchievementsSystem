@@ -38,6 +38,12 @@ void notice_poll(void);
 /* Call right after the game waited for the GPU to finish drawing. */
 void notice_after_gpu(void);
 
+/* For games that never flip buffers: vblanks since the game last showed a
+ * frame through the hook, where the card sits, and drawing it into a buffer. */
+int notice_hook_age(void);
+void notice_card_rect(int* x, int* y, int* w, int* h);
+void notice_put_into(void* top, int bw, int fmt);
+
 /* Supplied by the platform: 48x48 RGB888 badge for this achievement, or 0. */
 const uint8_t* notice_badge(uint32_t id);
 

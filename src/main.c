@@ -40,7 +40,7 @@
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.2.0-beta6"
+#define VERSION_STR "1.2.0-beta7"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -370,71 +370,11 @@ static int (*s_ge_orig[GE_FUNCS])(void*, void*, void*, void*);
 
 static volatile uint32_t s_setfb_calls;  /* frames the game showed through sceDisplaySetFrameBuf */
 
-/* Games that never wait for the GPU (GTA VCS: 25 lists a second, no sync):
- * while a card shows, each display list the game queues is handed to our
- * own thread, which waits until the GPU has finished that list and then puts
- * the card back on top of the picture it just drew. */
-#define GPU_RING 8
-static volatile int s_gpu_ring[GPU_RING];
-static volatile unsigned s_gpu_head, s_gpu_tail;
-static SceUID s_gpu_sema = -1;
-static volatile uint32_t s_gpu_waits, s_gpu_lost;
-
-static void gpu_watch(int qid)
-{
-  unsigned intr;
-  if (qid < 0 || s_gpu_sema < 0 || !notice_active())
-    return;
-  intr = pspSdkDisableInterrupts();
-  if (s_gpu_head - s_gpu_tail < GPU_RING) {
-    s_gpu_ring[s_gpu_head % GPU_RING] = qid;
-    s_gpu_head++;
-    pspSdkEnableInterrupts(intr);
-    sceKernelSignalSema(s_gpu_sema, 1);
-  } else {
-    pspSdkEnableInterrupts(intr);
-    s_gpu_lost++;
-  }
-}
-
-static int gpu_thread(SceSize args, void* argp)
-{
-  (void)args; (void)argp;
-  for (;;) {
-    int qid;
-    unsigned intr;
-    if (sceKernelWaitSema(s_gpu_sema, 1, NULL) < 0)
-      return 0;
-    intr = pspSdkDisableInterrupts();
-    qid = s_gpu_ring[s_gpu_tail % GPU_RING];
-    s_gpu_tail++;
-    pspSdkEnableInterrupts(intr);
-    if (s_ge_orig[3]) {
-      s_ge_orig[3]((void*)qid, (void*)0, 0, 0);   /* sceGeListSync(qid, wait) */
-      s_gpu_waits++;
-    }
-    notice_after_gpu();
-  }
-  return 0;
-}
-
-static void start_gpu_thread(void)
-{
-  SceUID th;
-  s_gpu_sema = sceKernelCreateSema("RAAgentGpuSema", 0, 0, 64, NULL);
-  th = s_gpu_sema < 0 ? -1 : sceKernelCreateThread("RAAgentGpu", gpu_thread, 0x10, 0x1000, 0, NULL);
-  if (th >= 0)
-    sceKernelStartThread(th, 0, NULL);
-  else
-    s_gpu_sema = -1;
-}
-
 static int ge_hook0(void* a, void* b, void* c, void* d)
 {
   int r;
   s_ge_calls[0]++;
   r = s_ge_orig[0](a, b, c, d);
-  gpu_watch(r);
   return r;
 }
 
@@ -443,7 +383,6 @@ static int ge_hook1(void* a, void* b, void* c, void* d)
   int r;
   s_ge_calls[1]++;
   r = s_ge_orig[1](a, b, c, d);
-  gpu_watch(r);
   return r;
 }
 
@@ -553,8 +492,6 @@ static int diag_thread(SceSize args, void* argp)
     sprintf(s_line, "diag: sceGe%s: %u calls per second\r\n", s_ge_name[i], (unsigned)((s_ge_calls[i] - before[i]) / 5));
     log_str(s_line);
   }
-  sprintf(s_line, "diag: GPU lists waited for %u, lost %u\r\n", (unsigned)s_gpu_waits, (unsigned)s_gpu_lost);
-  log_str(s_line);
   if (fb && bw >= 480 && bw <= 1024) {
     diag_row(fb, bw, fmt, 4);
     diag_row(fb, bw, fmt, 136);
@@ -567,7 +504,6 @@ static int diag_thread(SceSize args, void* argp)
 static void start_diag(void)
 {
   SceUID th;
-  start_gpu_thread();
   hook_ge();
   th = sceKernelCreateThread("RAAgentDiag", diag_thread, 0x30, 0x2000, 0, NULL);
   if (th >= 0)
@@ -693,12 +629,179 @@ static void hook_display(void)
   log_str(f ? "display: card drawn into each finished frame\r\n" : "display: hook not found, card at vblank\r\n");
 }
 
+/* ---- games that never flip buffers (GTA VCS, PS1 under POPS) ----
+ * They redraw the one buffer on screen all the time, so a card drawn into it
+ * blinks. While a card shows, the screen shows our own copy instead: the GPU
+ * copies each game frame into it around the card's rectangle (a block
+ * transfer queued after the game's own drawing), and the card sits in that
+ * rectangle where nothing draws over it. */
+
+#define OWN_W   512
+#define OWN_H   272
+#define OWN_LIST_WORDS 64
+
+static SceUID s_own_blk = -1;
+static void* s_own_fb;                  /* our screen copy (user RAM) */
+static uint32_t* s_own_full;            /* GPU list: copy the whole screen */
+static uint32_t* s_own_parts;           /* GPU list: copy around the card */
+static void* s_own_src;                 /* the game's screen buffer */
+static int s_own_bw, s_own_fmt, s_own_state, s_own_qid = -1, s_own_tick, s_own_wait, s_own_failed;
+static unsigned s_own_copies, s_own_shown;
+static int s_own_err;
+
+static uint32_t* ge_copy(uint32_t* p, uint32_t src, uint32_t dst, int bw, int fmt, int x, int y, int w, int h)
+{
+  src &= 0x0FFFFFFFu;
+  dst &= 0x0FFFFFFFu;
+  *p++ = (0xB2u << 24) | (src & 0xFFFFFFu);
+  *p++ = (0xB3u << 24) | ((src & 0xFF000000u) >> 8) | (uint32_t)bw;
+  *p++ = (0xEBu << 24) | ((uint32_t)y << 10) | (uint32_t)x;
+  *p++ = (0xB4u << 24) | (dst & 0xFFFFFFu);
+  *p++ = (0xB5u << 24) | ((dst & 0xFF000000u) >> 8) | (uint32_t)bw;
+  *p++ = (0xECu << 24) | ((uint32_t)y << 10) | (uint32_t)x;
+  *p++ = (0xEEu << 24) | ((uint32_t)(h - 1) << 10) | (uint32_t)(w - 1);
+  *p++ = (0xEAu << 24) | (fmt == PSP_DISPLAY_PIXEL_FORMAT_8888 ? 1u : 0u);
+  return p;
+}
+
+static uint32_t* ge_end(uint32_t* p)
+{
+  *p++ = 0x0F000000u;   /* FINISH */
+  *p++ = 0x0C000000u;   /* END */
+  return p;
+}
+
+static int own_alloc(void)
+{
+  uint32_t size = OWN_W * OWN_H * 4 + 2 * OWN_LIST_WORDS * 4 + 128, base;
+  s_own_blk = sceKernelAllocPartitionMemory(2, "RAAgentScreen", PSP_SMEM_High, size, NULL);
+  if (s_own_blk < 0) {
+    s_own_err = s_own_blk;
+    s_own_blk = -1;
+    return 0;
+  }
+  base = ((uint32_t)sceKernelGetBlockHeadAddr(s_own_blk) + 63) & ~63u;
+  s_own_fb = (void*)base;
+  s_own_full = (uint32_t*)(base + OWN_W * OWN_H * 4);
+  s_own_parts = s_own_full + OWN_LIST_WORDS;
+  return 1;
+}
+
+static void own_build(void* src, int bw, int fmt)
+{
+  int cx, cy, cw, ch;
+  uint32_t* p;
+  uint32_t s = (uint32_t)src, d = (uint32_t)s_own_fb;
+  notice_card_rect(&cx, &cy, &cw, &ch);
+  s_own_src = src;
+  s_own_bw = bw;
+  s_own_fmt = fmt;
+  p = ge_end(ge_copy(s_own_full, s, d, bw, fmt, 0, 0, 480, 272));
+  (void)p;
+  p = s_own_parts;
+  if (cy > 0)
+    p = ge_copy(p, s, d, bw, fmt, 0, 0, 480, cy);                          /* above the card */
+  p = ge_copy(p, s, d, bw, fmt, 0, cy, cx, ch);                            /* left of it */
+  p = ge_copy(p, s, d, bw, fmt, cx + cw, cy, 480 - cx - cw, ch);           /* right of it */
+  p = ge_copy(p, s, d, bw, fmt, 0, cy + ch, 480, 272 - cy - ch);           /* below it */
+  ge_end(p);
+  sceKernelDcacheWritebackInvalidateRange((void*)((uint32_t)s_own_fb & ~63u), OWN_W * OWN_H * 4 + 2 * OWN_LIST_WORDS * 4);
+}
+
+/* our last GPU list is still queued or drawing */
+static int own_busy(void)
+{
+  if (s_own_qid < 0)
+    return 0;
+  return s_ge_orig[3]((void*)s_own_qid, (void*)1, 0, 0) > 0;   /* sceGeListSync(qid, peek) */
+}
+
+static int own_enqueue(uint32_t* list)
+{
+  int qid = s_ge_orig[0](list, NULL, (void*)-1, NULL);           /* sceGeListEnQueue, no callback */
+  if (qid < 0) {
+    s_own_err = qid;
+    s_own_failed = 1;
+    return 0;
+  }
+  s_own_qid = qid;
+  s_own_copies++;
+  return 1;
+}
+
+/* every vblank, before notice_draw() */
+static void own_tick(void)
+{
+  void* top = 0;
+  int bw = 0, fmt = 0;
+  int want = notice_active() && notice_hook_age() > 8 && !s_own_failed &&
+             s_ge_orig[0] && s_ge_orig[3] && s_orig_setfb;
+
+  sceDisplayGetFrameBuf(&top, &bw, &fmt, PSP_DISPLAY_SETBUF_IMMEDIATE);
+  if (!want) {
+    if (s_own_state == 2 && top == s_own_fb)
+      s_orig_setfb(s_own_src, s_own_bw, s_own_fmt, PSP_DISPLAY_SETBUF_NEXTFRAME);  /* the game's screen again */
+    s_own_state = 0;
+    if (s_own_blk >= 0 && !notice_active() && !own_busy() && ++s_own_wait > 3) {
+      sceKernelFreePartitionMemory(s_own_blk);
+      s_own_blk = -1;
+      s_own_qid = -1;
+      s_own_wait = 0;
+    }
+    return;
+  }
+  s_own_wait = 0;
+
+  switch (s_own_state) {
+  case 0:                                   /* start: copy the whole game screen once */
+    if (!top || bw != OWN_W || fmt < 0 || fmt > 3 || top == s_own_fb || own_busy())
+      return;
+    if (s_own_blk < 0 && !own_alloc()) {
+      s_own_failed = 1;
+      return;
+    }
+    own_build(top, bw, fmt);
+    if (own_enqueue(s_own_full))
+      s_own_state = 1;
+    return;
+  case 1:                                   /* first copy done: show it, with the card */
+    if (top != s_own_src) {
+      s_own_state = 0;
+      return;
+    }
+    if (own_busy())
+      return;
+    notice_put_into(s_own_fb, s_own_bw, s_own_fmt);
+    s_orig_setfb(s_own_fb, s_own_bw, s_own_fmt, PSP_DISPLAY_SETBUF_NEXTFRAME);
+    s_own_state = 2;
+    s_own_tick = 0;
+    s_own_shown++;
+    return;
+  default:                                  /* showing: refresh around the card */
+    s_own_tick++;
+    if (top != s_own_fb && !(top == s_own_src && s_own_tick <= 3)) {
+      s_own_state = 0;                      /* the game showed another buffer: start over */
+      return;
+    }
+    if ((s_own_tick & 1) == 0 && !own_busy())
+      own_enqueue(s_own_parts);
+    return;
+  }
+}
+
 /* one line in the log after each card: how it reached the screen */
 static void card_report(void)
 {
   char line[240];
-  if (notice_report(line, sizeof(line)))
+  if (notice_report(line, sizeof(line))) {
     log_str(line);
+    if (s_own_copies || s_own_failed) {
+      sprintf(line, "screen copy: shown %u times, %u GPU copies, error 0x%08X%s\r\n",
+              s_own_shown, s_own_copies, (unsigned)s_own_err, s_own_failed ? ", off" : "");
+      log_str(line);
+      s_own_copies = s_own_shown = 0;
+    }
+  }
 }
 
 /* ---- a short chime with each achievement card ---- */
@@ -1271,6 +1374,7 @@ static int record_offline(SceUID thid)
   while (!s_connected) {
     unsigned vc;
     sceDisplayWaitVblankStart();
+    own_tick();                     /* no-flip games: show our own screen copy with the card */
     notice_draw();                  /* first: the card is near the top of the screen */
     vc = (unsigned)sceDisplayGetVcount();
     agent_capture(vc, clock_us, 0);
@@ -1420,6 +1524,7 @@ static void session(SceUID thid)
     }
 
     sceDisplayWaitVblankStart();
+    own_tick();                     /* no-flip games: show our own screen copy with the card */
     notice_draw();                  /* first: the card is near the top of the screen */
     {
       unsigned vc = (unsigned)sceDisplayGetVcount();
