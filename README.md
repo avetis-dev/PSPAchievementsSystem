@@ -97,8 +97,9 @@ in Documents):
 On the Mac, also download `xerabora-macos` from the
 [xeRAbora releases](https://github.com/hacan359/xerabora/releases)
 (**2.5.0 or newer**; older versions do not work) and put it into the
-`mac` folder. On Linux, put the Linux build of the xeRAbora client
-(2.5.0 or newer) into the `linux` folder.
+`mac` folder. On Linux, download `xerabora-linux-x86_64` (or
+`xerabora-linux-aarch64` on ARM) from the same page and put it into the
+`linux` folder.
 
 ### 2. Put the plugin on the PSP
 

@@ -55,8 +55,8 @@ pack "$NAME"
 NAME="PSP-for-xeRAbora-$VERSION-Linux"
 OUT="$ROOT/dist/$NAME"
 rm -rf "$OUT"
-common "$OUT" "Linux" "3. Put the Linux build of the xeRAbora client (2.5.0 or newer, from
-   github.com/hacan359/xerabora/releases) into the linux folder.
+common "$OUT" "Linux" "3. Put xerabora-linux-x86_64 (or xerabora-linux-aarch64 on ARM), 2.5.0 or
+   newer, from github.com/hacan359/xerabora/releases into the linux folder.
 4. Run:  bash linux/psp-for-xerabora.sh
    The first start builds the USB link (needs gcc and make) and offers to
    install a udev rule so the PSP works without root."

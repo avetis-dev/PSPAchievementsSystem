@@ -29,8 +29,12 @@ STARTED_XB=""
 if pgrep -f "xerabora-linux" >/dev/null 2>&1 || pgrep -x "xerabora" >/dev/null 2>&1; then
   echo "The xeRAbora client is already running."
 else
+  # xeRAbora publishes xerabora-linux-x86_64 and xerabora-linux-aarch64: take the one for this CPU
+  ARCH="$(uname -m)"
+  case "$ARCH" in arm64) ARCH=aarch64 ;; amd64) ARCH=x86_64 ;; esac
   XB=""
-  for c in "$DIR"/xerabora-linux* "$DIR"/xerabora "$DIR"/../xerabora-linux* "$HOME"/Downloads/xerabora-linux* "$(command -v xerabora 2>/dev/null)"; do
+  for c in "$DIR/xerabora-linux-$ARCH" "$DIR/../xerabora-linux-$ARCH" "$HOME/Downloads/xerabora-linux-$ARCH" \
+           "$DIR"/xerabora-linux "$DIR"/xerabora "$(command -v xerabora 2>/dev/null)"; do
     if [ -f "$c" ]; then XB="$c"; break; fi
   done
   if [ -n "$XB" ]; then
@@ -40,7 +44,8 @@ else
     STARTED_XB="$(pgrep -f "$XB" | head -1)"
     echo "Started the xeRAbora client: $XB (its page: http://127.0.0.1:18280)"
   else
-    echo "The xeRAbora client was not found. Put its Linux build into this folder"
+    echo "The xeRAbora client was not found. Put xerabora-linux-$ARCH (2.5.0 or newer, from"
+    echo "github.com/hacan359/xerabora/releases) into this folder"
     echo "(or start it yourself), sign in on its page http://127.0.0.1:18280, then run this again."
     exit 1
   fi
