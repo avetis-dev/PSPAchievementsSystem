@@ -40,7 +40,7 @@
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.2.0-beta10"
+#define VERSION_STR "1.2.0-beta11"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -370,11 +370,17 @@ static int (*s_ge_orig[GE_FUNCS])(void*, void*, void*, void*);
 
 static volatile uint32_t s_setfb_calls;  /* frames the game showed through sceDisplaySetFrameBuf */
 
+static volatile int s_ovl_on;
+static int ovl_busy(void);
+static void ovl_enqueue(void);
+
 static int ge_hook0(void* a, void* b, void* c, void* d)
 {
   int r;
   s_ge_calls[0]++;
   r = s_ge_orig[0](a, b, c, d);
+  if (s_ovl_on && r >= 0 && !ovl_busy())
+    ovl_enqueue();                         /* the card goes in right after the game's drawing */
   return r;
 }
 
@@ -870,6 +876,128 @@ static void own_tick(void)
   }
 }
 
+/* ---- when there is no memory for a screen copy (GTA VCS): the GPU draws the
+ * card itself. A picture of the card (rows 0..card bottom, screen layout) is
+ * block-copied into the game's screen by a short GPU list queued right after
+ * each list the game queues, so the card is the last thing drawn into every
+ * frame. ~140 KB instead of ~550 KB. */
+
+#define OVL_WORDS (8 * 48 + 4)
+static SceUID s_ovl_blk = -1;
+static void* s_ovl_img;
+static void* s_ovl_dst;
+static int s_ovl_failed, s_ovl_qid = -1, s_ovl_fmt, s_ovl_wait, s_ovl_kind, s_ovl_err;
+static unsigned s_ovl_runs;
+static uint32_t s_ovl_list[OVL_WORDS] __attribute__((aligned(64)));
+
+static int ovl_busy(void)
+{
+  if (s_ovl_qid < 0)
+    return 0;
+  return s_ge_orig[3]((void*)s_ovl_qid, (void*)1, 0, 0) > 0;
+}
+
+static void ovl_enqueue(void)
+{
+  int qid = s_ge_orig[0](s_ovl_list, NULL, (void*)-1, NULL);
+  if (qid >= 0) {
+    s_ovl_qid = qid;
+    s_ovl_runs++;
+  } else {
+    s_ovl_err = qid;
+    s_ovl_on = 0;
+    s_ovl_failed = 1;
+  }
+}
+
+static int ovl_alloc(void)
+{
+  int cx, cy, cw, ch, k;
+  uint32_t size;
+  notice_card_rect(&cx, &cy, &cw, &ch);
+  size = OWN_W * (cy + ch) * 4 + 64;
+  for (k = 0; k < 2; k++) {
+    s_ovl_blk = sceKernelAllocPartitionMemory(k == 0 ? 2 : 1, "RAAgentCardPic", PSP_SMEM_High, size, NULL);
+    if (s_ovl_blk >= 0)
+      break;
+  }
+  if (s_ovl_blk < 0) {
+    s_ovl_err = s_ovl_blk;
+    s_ovl_blk = -1;
+    return 0;
+  }
+  s_ovl_kind = k + 1;
+  s_ovl_img = (void*)(((uint32_t)sceKernelGetBlockHeadAddr(s_ovl_blk) + 63) & ~63u);
+  sceKernelDcacheWritebackInvalidateRange(s_ovl_img, size - 64);
+  return 1;
+}
+
+static void ovl_build(void* dst, int bw, int fmt)
+{
+  int cx, cy, cw, ch, y = 0;
+  uint32_t* p = s_ovl_list;
+  notice_card_rect(&cx, &cy, &cw, &ch);
+  while (y < ch) {
+    int x0, x1, a, b, n = 1;
+    if (!notice_card_span(y, &x0, &x1)) {
+      y++;
+      continue;
+    }
+    while (y + n < ch && notice_card_span(y + n, &a, &b) && a == x0 && b == x1)
+      n++;                                  /* rows with the same visible columns: one copy */
+    if (p + 8 + 2 > s_ovl_list + OVL_WORDS)
+      break;
+    p = ge_copy(p, (uint32_t)s_ovl_img, (uint32_t)dst, bw, fmt, cx + x0, cy + y, x1 - x0, n);
+    y += n;
+  }
+  ge_end(p);
+  sceKernelDcacheWritebackInvalidateRange(s_ovl_list, sizeof(s_ovl_list));
+  s_ovl_dst = dst;
+  s_ovl_fmt = fmt;
+}
+
+/* every vblank, after own_tick(): only when the screen copy could not start */
+static void ovl_tick(void)
+{
+  void* top = 0;
+  int bw = 0, fmt = 0;
+  int want = notice_active() && notice_hook_age() > 8 && s_own_failed && !s_ovl_failed &&
+             s_ge_orig[0] && s_ge_orig[3];
+
+  if (!want) {
+    s_ovl_on = 0;
+    if (s_ovl_blk >= 0 && !ovl_busy() && ++s_ovl_wait > 3) {
+      sceKernelFreePartitionMemory(s_ovl_blk);
+      s_ovl_blk = -1;
+      s_ovl_qid = -1;
+      s_ovl_wait = 0;
+    }
+    return;
+  }
+  s_ovl_wait = 0;
+  sceDisplayGetFrameBuf(&top, &bw, &fmt, PSP_DISPLAY_SETBUF_IMMEDIATE);
+  if (!top || bw != OWN_W || fmt < 0 || fmt > 3) {
+    s_ovl_on = 0;
+    return;
+  }
+  if (s_ovl_on && top != s_ovl_dst)
+    s_ovl_on = 0;                           /* the game moved its screen: rebuild */
+  if (!s_ovl_on) {
+    if (ovl_busy())
+      return;
+    if (s_ovl_blk < 0 && !ovl_alloc()) {
+      s_ovl_failed = 1;
+      return;
+    }
+    notice_put_into(s_ovl_img, OWN_W, fmt);   /* the picture of the card */
+    ovl_build(top, bw, fmt);
+    s_ovl_on = 1;
+  }
+  notice_refresh_into(s_ovl_img, OWN_W, fmt); /* keep the time bar moving */
+  if (!ovl_busy())
+    ovl_enqueue();                          /* at least once per vblank */
+}
+
 /* one line in the log after each card: how it reached the screen */
 static void card_report(void)
 {
@@ -886,6 +1014,13 @@ static void card_report(void)
               s_own_shown, s_own_copies, kinds[s_own_used < 6 ? s_own_used : 0],
               (unsigned)s_own_err, s_own_failed ? ", off" : "");
       log_str(line);
+      if (s_ovl_runs || s_ovl_failed) {
+        sprintf(line, "card by GPU: %u draws, memory %s, error 0x%08X%s\r\n", s_ovl_runs,
+                s_ovl_kind == 1 ? "user" : s_ovl_kind == 2 ? "kernel" : "-", (unsigned)s_ovl_err,
+                s_ovl_failed ? ", off" : "");
+        log_str(line);
+        s_ovl_runs = 0;
+      }
       s_own_copies = s_own_shown = 0;
     }
   }
@@ -1462,6 +1597,7 @@ static int record_offline(SceUID thid)
     unsigned vc;
     sceDisplayWaitVblankStart();
     own_tick();                     /* no-flip games: show our own screen copy with the card */
+    ovl_tick();                     /* ...or, without memory for it, let the GPU draw the card */
     notice_draw();                  /* first: the card is near the top of the screen */
     vc = (unsigned)sceDisplayGetVcount();
     agent_capture(vc, clock_us, 0);
@@ -1612,6 +1748,7 @@ static void session(SceUID thid)
 
     sceDisplayWaitVblankStart();
     own_tick();                     /* no-flip games: show our own screen copy with the card */
+    ovl_tick();                     /* ...or, without memory for it, let the GPU draw the card */
     notice_draw();                  /* first: the card is near the top of the screen */
     {
       unsigned vc = (unsigned)sceDisplayGetVcount();

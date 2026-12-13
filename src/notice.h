@@ -44,6 +44,11 @@ int notice_hook_age(void);
 void notice_card_rect(int* x, int* y, int* w, int* h);
 void notice_put_into(void* top, int bw, int fmt);
 
+/* The card's visible columns in row y (0..card height-1), and keeping a copy
+ * of the card current (time bar) in another buffer. */
+int notice_card_span(int y, int* x0, int* x1);
+void notice_refresh_into(void* top, int bw, int fmt);
+
 /* Supplied by the platform: 48x48 RGB888 badge for this achievement, or 0. */
 const uint8_t* notice_badge(uint32_t id);
 
