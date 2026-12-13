@@ -40,7 +40,7 @@
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.2.0-beta9"
+#define VERSION_STR "1.2.0-beta10"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -674,10 +674,9 @@ static uint32_t* ge_end(uint32_t* p)
 /* Where the screen copy (512 x 272 x up to 4 bytes) can live, tried in order:
  *  1. the game's user memory,
  *  2. the 4 MB "volatile" memory (sceSuspendForUser), when the game left it free,
- *  3. kernel memory,
- *  4. video memory above 2 MB: PSP-2000/3000 have 4 MB, games use the lower 2,
- *  5. video memory above 2 MB after switching the GPU to its 4 MB mode.
- * GTA VCS leaves 109 KB of user memory and holds the volatile memory. */
+ * GTA VCS leaves 109 KB of user memory and holds the volatile memory: there
+ * the copy works only with ARK's extra memory option on. Kernel memory and the
+ * GPU's 4 MB video memory mode were tried in beta9 and froze the game. */
 static int (*s_vmem_trylock)(int, void**, int*);
 static int (*s_vmem_unlock)(int);
 static unsigned (*s_edram_getsize)(void);
@@ -732,27 +731,6 @@ static int own_alloc(void)
   }
   if (rc == 0 && ptr)
     s_vmem_unlock(0);
-  /* 3. kernel memory */
-  s_own_blk = sceKernelAllocPartitionMemory(1, "RAAgentScreen", PSP_SMEM_High, need, NULL);
-  if (s_own_blk >= 0) {
-    base = (uint32_t)sceKernelGetBlockHeadAddr(s_own_blk);
-    s_own_kind = 4;
-    goto done;
-  }
-  /* 4. upper video memory, when the GPU is already in 4 MB mode */
-  if (sceKernelGetModel() >= 1 && edram >= 0x400000) {
-    base = 0x04200000u;
-    s_own_kind = 3;
-    goto done;
-  }
-  /* 5. switch the GPU to 4 MB of video memory */
-  if (sceKernelGetModel() >= 1 && s_edram_setsize && edram == 0x200000 &&
-      s_edram_setsize(0x400000) >= 0 && s_edram_getsize() >= 0x400000) {
-    s_own_edram_set = 1;
-    base = 0x04200000u;
-    s_own_kind = 5;
-    goto done;
-  }
 done:
   snprintf(s_own_mem, sizeof(s_own_mem),
            "screen copy memory: user %u KB, kernel %u KB, volatile %s, video %u KB%s, used %d\r\n",
