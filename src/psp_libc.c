@@ -32,6 +32,20 @@ uint32_t heap_open(void)
   return 0;
 }
 
+uint32_t heap_open_user(uint32_t size, uint32_t keep_free)
+{
+  heap_close();
+  if (sceKernelPartitionMaxFreeMemSize(2) < size + keep_free)
+    return 0;
+  s_heap = sceKernelCreateHeap(2, size, 1, "PSPforxeRAboraHeapU");
+  if (s_heap < 0) {
+    s_heap = -1;
+    return 0;
+  }
+  s_size = size;
+  return s_size;
+}
+
 void heap_close(void)
 {
   if (s_heap >= 0)
