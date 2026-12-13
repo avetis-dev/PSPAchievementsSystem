@@ -116,3 +116,26 @@ changed the set in the meantime, the bridge puts the recording in
 **I used the old PSP Achievements System.**
 Remove the lines with `PSPAchievementsNG.prx` or `PspAchievements.prx` from
 `PLUGINS.TXT`. Two achievement plugins at once fight over the game.
+
+## Some achievements of a game never unlock
+
+- **ARK's extra memory option is on.** With it, a game can put its data
+  above the PSP's normal 32 MB, where neither the plugin nor
+  RetroAchievements can read it. The bridge log then says *Pointer chains
+  lead where the plugin reads zeros ... (past the end of memory)*. Turn the
+  option off for that game.
+
+## The banner blinks
+
+In most games the banner is drawn into each frame and stays steady. A few
+games redraw one screen buffer all the time instead of flipping between
+two. PS1 games are like that: there the plugin shows its own copy of the
+screen while the banner is up, so it stays steady. Among PSP games, GTA:
+Vice City Stories is like that and leaves no memory for such a copy, so
+the banner blinks there. The achievement still unlocks normally.
+
+To send the developer details about how a game draws, put an empty
+`diag.txt` into `ms0:/SEPLUGINS/pspforxerabora/`: the log then gets
+`diag:` lines 20 seconds after the game starts (a few dots flash on the
+screen for half a second while it measures).
+

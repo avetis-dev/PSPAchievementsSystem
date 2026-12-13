@@ -41,7 +41,7 @@
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.2.0-beta12"
+#define VERSION_STR "1.2.0"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -535,6 +535,15 @@ static void start_diag(void)
     sprintf(s_line, "display: no-flip games get a screen copy while a card shows (GE callback %d)%s\r\n",
             s_gpu_cbid, s_ps1 ? "" : " [gpucard.txt]");
     log_str(s_line);
+  }
+  {
+    /* the screen diagnostics (GE call rates, marked pixels) only on request */
+    SceUID fd = sceIoOpen("ms0:/SEPLUGINS/pspforxerabora/diag.txt", PSP_O_RDONLY, 0);
+    if (fd < 0)
+      fd = sceIoOpen("ef0:/SEPLUGINS/pspforxerabora/diag.txt", PSP_O_RDONLY, 0);
+    if (fd < 0)
+      return;
+    sceIoClose(fd);
   }
   th = sceKernelCreateThread("RAAgentDiag", diag_thread, 0x30, 0x2000, 0, NULL);
   if (th >= 0)

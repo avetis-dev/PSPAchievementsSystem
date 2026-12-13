@@ -111,6 +111,11 @@ On the Mac, also download `xerabora-macos` from the
    ```
    Delete any line with `PSPAchievementsNG.prx` or `PspAchievements.prx`
    from the old plugin.
+
+   For **PS1 games** (played as `EBOOT.PBP` in `PSP/GAME`), add a second line:
+   ```
+   pops, ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx, on
+   ```
 4. Leave USB mode and restart the PSP.
 
 **Check:** `PSP/SEPLUGINS/pspforxerabora/` holds `pspforxerabora.prx`
@@ -191,6 +196,19 @@ For the banner, the PSP keeps the game's achievement set on the memory
 stick: it gets it each time you play the game plugged in. Recordings take a few megabytes per hour of
 play and are deleted from the PSP once they reach the computer.
 
+## PS1 games
+
+PS1 games run on the PSP's own PS1 emulator (POPS) as an `EBOOT.PBP` in
+`PSP/GAME/<folder>/`. With the `pops` line in `PLUGINS.TXT` (setup step 2)
+they work like PSP games: online, offline and with the unlock banner.
+
+- The plugin waits for the game to start, so the computer sees the PSP
+  about 12 seconds after the game boots. That is normal.
+- RetroAchievements recognises the disc inside the `EBOOT.PBP`, so your
+  copy must be a version RetroAchievements supports, like any game.
+- No chime with PS1 games: the PS1 emulator does not load the sound
+  driver the chime needs.
+
 ## Tested games
 
 | Game | Serial | Result | Tested by |
@@ -200,6 +218,8 @@ play and are deleted from the PSP once they reach the computer.
 | God of War: Chains of Olympus | UCES00842 | Achievements, including the pointer-based ones | avetis-dev |
 | Grand Theft Auto: Liberty City Stories | ULES00151 | Achievements, online and offline | avetis-dev |
 | Kingdom Hearts: Birth by Sleep -Final Mix- (English patch) | ULJM05775 | Achievements | igor ven |
+| Grand Theft Auto: Vice City Stories (Russian fan translation, RetroAchievements patch) | ULES00502 | Achievements, online and offline; the banner blinks in this game | avetis-dev |
+| Spyro 2: Ripto's Rage (PS1, Russian fan translation) | SCUS-94425 | Achievements, online and offline | avetis-dev |
 
 Tried a game that is not here? Tell us on my Discord server,
 [PSP Achievement System](https://discord.gg/tntaqBRgf), and it goes on
