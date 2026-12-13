@@ -21,6 +21,7 @@
 #include <pspinit.h>
 #include <pspiofilemgr.h>
 #include <pspdisplay.h>
+#include <pspge.h>
 #include <pspsysmem_kernel.h>
 #include <psputilsforkernel.h>
 #include <psprtc.h>
@@ -40,7 +41,7 @@
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.2.0-beta11"
+#define VERSION_STR "1.2.0-beta12"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -371,6 +372,8 @@ static int (*s_ge_orig[GE_FUNCS])(void*, void*, void*, void*);
 static volatile uint32_t s_setfb_calls;  /* frames the game showed through sceDisplaySetFrameBuf */
 
 static volatile int s_ovl_on;
+static int s_gpu_tricks;               /* PS1 always; PSP games only with gpucard.txt (they froze GTA VCS) */
+static int s_gpu_cbid = -1;            /* our own GE callback id for the lists we queue */
 static int ovl_busy(void);
 static void ovl_enqueue(void);
 
@@ -379,8 +382,12 @@ static int ge_hook0(void* a, void* b, void* c, void* d)
   int r;
   s_ge_calls[0]++;
   r = s_ge_orig[0](a, b, c, d);
-  if (s_ovl_on && r >= 0 && !ovl_busy())
-    ovl_enqueue();                         /* the card goes in right after the game's drawing */
+  if (s_ovl_on && r >= 0) {
+    unsigned k1 = pspSdkSetK1(0);          /* our list is in kernel memory */
+    if (!ovl_busy())
+      ovl_enqueue();                       /* the card goes in right after the game's drawing */
+    pspSdkSetK1(k1);
+  }
   return r;
 }
 
@@ -511,6 +518,24 @@ static void start_diag(void)
 {
   SceUID th;
   hook_ge();
+  {
+    SceUID fd = sceIoOpen("ms0:/SEPLUGINS/pspforxerabora/gpucard.txt", PSP_O_RDONLY, 0);
+    if (fd < 0)
+      fd = sceIoOpen("ef0:/SEPLUGINS/pspforxerabora/gpucard.txt", PSP_O_RDONLY, 0);
+    if (fd >= 0)
+      sceIoClose(fd);
+    s_gpu_tricks = s_ps1 || fd >= 0;
+  }
+  if (s_gpu_tricks) {
+    static PspGeCallbackData cb;           /* no handlers: only a valid id for our lists */
+    int (*setcb)(PspGeCallbackData*) =
+        (int (*)(PspGeCallbackData*))sctrlHENFindFunction("sceGE_Manager", "sceGe_user", 0xA4FC06A4);
+    memset(&cb, 0, sizeof(cb));
+    s_gpu_cbid = (setcb && !s_ps1) ? setcb(&cb) : -1;   /* PS1 works as tested with -1 */
+    sprintf(s_line, "display: no-flip games get a screen copy while a card shows (GE callback %d)%s\r\n",
+            s_gpu_cbid, s_ps1 ? "" : " [gpucard.txt]");
+    log_str(s_line);
+  }
   th = sceKernelCreateThread("RAAgentDiag", diag_thread, 0x30, 0x2000, 0, NULL);
   if (th >= 0)
     sceKernelStartThread(th, 0, NULL);
@@ -806,7 +831,7 @@ static int own_busy(void)
 
 static int own_enqueue(uint32_t* list)
 {
-  int qid = s_ge_orig[0](list, NULL, (void*)-1, NULL);           /* sceGeListEnQueue, no callback */
+  int qid = s_ge_orig[0](list, NULL, (void*)s_gpu_cbid, NULL);           /* sceGeListEnQueue, no callback */
   if (qid < 0) {
     s_own_err = qid;
     s_own_failed = 1;
@@ -822,7 +847,7 @@ static void own_tick(void)
 {
   void* top = 0;
   int bw = 0, fmt = 0;
-  int want = notice_active() && notice_hook_age() > 8 && !s_own_failed &&
+  int want = s_gpu_tricks && notice_active() && notice_hook_age() > 8 && !s_own_failed &&
              s_ge_orig[0] && s_ge_orig[3] && s_orig_setfb;
 
   sceDisplayGetFrameBuf(&top, &bw, &fmt, PSP_DISPLAY_SETBUF_IMMEDIATE);
@@ -899,7 +924,7 @@ static int ovl_busy(void)
 
 static void ovl_enqueue(void)
 {
-  int qid = s_ge_orig[0](s_ovl_list, NULL, (void*)-1, NULL);
+  int qid = s_ge_orig[0](s_ovl_list, NULL, (void*)s_gpu_cbid, NULL);
   if (qid >= 0) {
     s_ovl_qid = qid;
     s_ovl_runs++;
@@ -961,7 +986,7 @@ static void ovl_tick(void)
 {
   void* top = 0;
   int bw = 0, fmt = 0;
-  int want = notice_active() && notice_hook_age() > 8 && s_own_failed && !s_ovl_failed &&
+  int want = s_gpu_tricks && notice_active() && notice_hook_age() > 8 && s_own_failed && !s_ovl_failed &&
              s_ge_orig[0] && s_ge_orig[3];
 
   if (!want) {
