@@ -40,7 +40,7 @@
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.2.0-beta5"
+#define VERSION_STR "1.2.0-beta6"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -362,16 +362,92 @@ static void wait_ps1_code(void)
 
 /* ---- the GPU hooks, and diagnostics of how the game draws (GE calls, redrawn screen areas) ---- */
 
-#define GE_FUNCS 4
-static const uint32_t s_ge_nid[GE_FUNCS] = { 0xAB49E76A, 0x1C0D95A6, 0xB287BD61, 0x03444EB4 };
-static const char* const s_ge_name[GE_FUNCS] = { "ListEnQueue", "ListEnQueueHead", "DrawSync", "ListSync" };
+#define GE_FUNCS 5
+static const uint32_t s_ge_nid[GE_FUNCS] = { 0xAB49E76A, 0x1C0D95A6, 0xB287BD61, 0x03444EB4, 0xE0D68148 };
+static const char* const s_ge_name[GE_FUNCS] = { "ListEnQueue", "ListEnQueueHead", "DrawSync", "ListSync", "ListUpdateStallAddr" };
 static volatile uint32_t s_ge_calls[GE_FUNCS];
 static int (*s_ge_orig[GE_FUNCS])(void*, void*, void*, void*);
 
 static volatile uint32_t s_setfb_calls;  /* frames the game showed through sceDisplaySetFrameBuf */
 
-static int ge_hook0(void* a, void* b, void* c, void* d) { s_ge_calls[0]++; return s_ge_orig[0](a, b, c, d); }
-static int ge_hook1(void* a, void* b, void* c, void* d) { s_ge_calls[1]++; return s_ge_orig[1](a, b, c, d); }
+/* Games that never wait for the GPU (GTA VCS: 25 lists a second, no sync):
+ * while a card shows, each display list the game queues is handed to our
+ * own thread, which waits until the GPU has finished that list and then puts
+ * the card back on top of the picture it just drew. */
+#define GPU_RING 8
+static volatile int s_gpu_ring[GPU_RING];
+static volatile unsigned s_gpu_head, s_gpu_tail;
+static SceUID s_gpu_sema = -1;
+static volatile uint32_t s_gpu_waits, s_gpu_lost;
+
+static void gpu_watch(int qid)
+{
+  unsigned intr;
+  if (qid < 0 || s_gpu_sema < 0 || !notice_active())
+    return;
+  intr = pspSdkDisableInterrupts();
+  if (s_gpu_head - s_gpu_tail < GPU_RING) {
+    s_gpu_ring[s_gpu_head % GPU_RING] = qid;
+    s_gpu_head++;
+    pspSdkEnableInterrupts(intr);
+    sceKernelSignalSema(s_gpu_sema, 1);
+  } else {
+    pspSdkEnableInterrupts(intr);
+    s_gpu_lost++;
+  }
+}
+
+static int gpu_thread(SceSize args, void* argp)
+{
+  (void)args; (void)argp;
+  for (;;) {
+    int qid;
+    unsigned intr;
+    if (sceKernelWaitSema(s_gpu_sema, 1, NULL) < 0)
+      return 0;
+    intr = pspSdkDisableInterrupts();
+    qid = s_gpu_ring[s_gpu_tail % GPU_RING];
+    s_gpu_tail++;
+    pspSdkEnableInterrupts(intr);
+    if (s_ge_orig[3]) {
+      s_ge_orig[3]((void*)qid, (void*)0, 0, 0);   /* sceGeListSync(qid, wait) */
+      s_gpu_waits++;
+    }
+    notice_after_gpu();
+  }
+  return 0;
+}
+
+static void start_gpu_thread(void)
+{
+  SceUID th;
+  s_gpu_sema = sceKernelCreateSema("RAAgentGpuSema", 0, 0, 64, NULL);
+  th = s_gpu_sema < 0 ? -1 : sceKernelCreateThread("RAAgentGpu", gpu_thread, 0x10, 0x1000, 0, NULL);
+  if (th >= 0)
+    sceKernelStartThread(th, 0, NULL);
+  else
+    s_gpu_sema = -1;
+}
+
+static int ge_hook0(void* a, void* b, void* c, void* d)
+{
+  int r;
+  s_ge_calls[0]++;
+  r = s_ge_orig[0](a, b, c, d);
+  gpu_watch(r);
+  return r;
+}
+
+static int ge_hook1(void* a, void* b, void* c, void* d)
+{
+  int r;
+  s_ge_calls[1]++;
+  r = s_ge_orig[1](a, b, c, d);
+  gpu_watch(r);
+  return r;
+}
+
+static int ge_hook4(void* a, void* b, void* c, void* d) { s_ge_calls[4]++; return s_ge_orig[4](a, b, c, d); }
 
 /* sceGeDrawSync(mode) / sceGeListSync(qid, mode): with mode 0 the game waits
  * until the GPU has finished drawing. Right after that the picture on screen
@@ -400,7 +476,7 @@ static int ge_hook3(void* a, void* b, void* c, void* d)
 
 static void hook_ge(void)
 {
-  static int (*const hooks[GE_FUNCS])(void*, void*, void*, void*) = { ge_hook0, ge_hook1, ge_hook2, ge_hook3 };
+  static int (*const hooks[GE_FUNCS])(void*, void*, void*, void*) = { ge_hook0, ge_hook1, ge_hook2, ge_hook3, ge_hook4 };
   int i, found = 0;
   for (i = 0; i < GE_FUNCS; i++) {
     u32 f = sctrlHENFindFunction("sceGE_Manager", "sceGe_user", s_ge_nid[i]);
@@ -477,6 +553,8 @@ static int diag_thread(SceSize args, void* argp)
     sprintf(s_line, "diag: sceGe%s: %u calls per second\r\n", s_ge_name[i], (unsigned)((s_ge_calls[i] - before[i]) / 5));
     log_str(s_line);
   }
+  sprintf(s_line, "diag: GPU lists waited for %u, lost %u\r\n", (unsigned)s_gpu_waits, (unsigned)s_gpu_lost);
+  log_str(s_line);
   if (fb && bw >= 480 && bw <= 1024) {
     diag_row(fb, bw, fmt, 4);
     diag_row(fb, bw, fmt, 136);
@@ -489,6 +567,7 @@ static int diag_thread(SceSize args, void* argp)
 static void start_diag(void)
 {
   SceUID th;
+  start_gpu_thread();
   hook_ge();
   th = sceKernelCreateThread("RAAgentDiag", diag_thread, 0x30, 0x2000, 0, NULL);
   if (th >= 0)
