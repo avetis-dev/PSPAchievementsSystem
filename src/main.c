@@ -40,7 +40,7 @@
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.2.0-beta7"
+#define VERSION_STR "1.2.0-beta8"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -671,20 +671,70 @@ static uint32_t* ge_end(uint32_t* p)
   return p;
 }
 
+/* sceSuspendForUser: the 4 MB "volatile" memory at 0x08400000, free in most
+ * games while they run (GTA VCS leaves no room for a screen copy elsewhere) */
+static int (*s_vmem_trylock)(int, void**, int*);
+static int (*s_vmem_unlock)(int);
+static int s_own_kind;                  /* 1: user partition block, 2: volatile memory */
+static unsigned s_own_p2_free;
+static int s_own_used;                  /* the memory the last copy used, for the log */
+
+static void own_find_vmem(void)
+{
+  static const char* const mods[] = { "sceSystemMemoryManager", "sceSuspend", "scePower_Service" };
+  int i;
+  for (i = 0; i < 3 && !s_vmem_trylock; i++) {
+    s_vmem_trylock = (int (*)(int, void**, int*))sctrlHENFindFunction(mods[i], "sceSuspendForUser", 0xA14F40B2);
+    s_vmem_unlock = (int (*)(int))sctrlHENFindFunction(mods[i], "sceSuspendForUser", 0xA569E425);
+  }
+  if (!s_vmem_unlock)
+    s_vmem_trylock = 0;
+}
+
 static int own_alloc(void)
 {
-  uint32_t size = OWN_W * OWN_H * 4 + 2 * OWN_LIST_WORDS * 4 + 128, base;
+  uint32_t size = OWN_W * OWN_H * 4 + 2 * OWN_LIST_WORDS * 4 + 128, base = 0;
+  s_own_kind = 0;
   s_own_blk = sceKernelAllocPartitionMemory(2, "RAAgentScreen", PSP_SMEM_High, size, NULL);
-  if (s_own_blk < 0) {
+  if (s_own_blk >= 0) {
+    base = (uint32_t)sceKernelGetBlockHeadAddr(s_own_blk);
+    s_own_kind = 1;
+  } else {
+    void* ptr = 0;
+    int got = 0, rc;
+    s_own_p2_free = (unsigned)sceKernelPartitionMaxFreeMemSize(2);
     s_own_err = s_own_blk;
     s_own_blk = -1;
-    return 0;
+    if (!s_vmem_trylock)
+      own_find_vmem();
+    rc = s_vmem_trylock ? s_vmem_trylock(0, &ptr, &got) : (int)0x80000001;
+    if (rc != 0 || !ptr || got < (int)size) {
+      if (rc == 0 && ptr)
+        s_vmem_unlock(0);
+      s_own_err = rc ? rc : (int)0x80000002;
+      return 0;
+    }
+    base = (uint32_t)ptr;
+    s_own_kind = 2;
+    s_own_blk = 0;                      /* "have memory" marker */
+    s_own_err = 0;
   }
-  base = ((uint32_t)sceKernelGetBlockHeadAddr(s_own_blk) + 63) & ~63u;
+  s_own_used = s_own_kind;
+  base = (base + 63) & ~63u;
   s_own_fb = (void*)base;
   s_own_full = (uint32_t*)(base + OWN_W * OWN_H * 4);
   s_own_parts = s_own_full + OWN_LIST_WORDS;
   return 1;
+}
+
+static void own_free(void)
+{
+  if (s_own_kind == 1)
+    sceKernelFreePartitionMemory(s_own_blk);
+  else if (s_own_kind == 2)
+    s_vmem_unlock(0);
+  s_own_kind = 0;
+  s_own_blk = -1;
 }
 
 static void own_build(void* src, int bw, int fmt)
@@ -743,8 +793,7 @@ static void own_tick(void)
       s_orig_setfb(s_own_src, s_own_bw, s_own_fmt, PSP_DISPLAY_SETBUF_NEXTFRAME);  /* the game's screen again */
     s_own_state = 0;
     if (s_own_blk >= 0 && !notice_active() && !own_busy() && ++s_own_wait > 3) {
-      sceKernelFreePartitionMemory(s_own_blk);
-      s_own_blk = -1;
+      own_free();
       s_own_qid = -1;
       s_own_wait = 0;
     }
@@ -796,8 +845,9 @@ static void card_report(void)
   if (notice_report(line, sizeof(line))) {
     log_str(line);
     if (s_own_copies || s_own_failed) {
-      sprintf(line, "screen copy: shown %u times, %u GPU copies, error 0x%08X%s\r\n",
-              s_own_shown, s_own_copies, (unsigned)s_own_err, s_own_failed ? ", off" : "");
+      sprintf(line, "screen copy: shown %u times, %u GPU copies, memory %s, error 0x%08X%s (user free %u KB)\r\n",
+              s_own_shown, s_own_copies, s_own_used == 2 ? "volatile" : s_own_used == 1 ? "user" : "-",
+              (unsigned)s_own_err, s_own_failed ? ", off" : "", s_own_p2_free / 1024);
       log_str(line);
       s_own_copies = s_own_shown = 0;
     }
