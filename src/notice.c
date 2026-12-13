@@ -493,11 +493,11 @@ static void put_card(void* top, int bw, int fmt)
 
 /* what happened to the card, for the log (one line per card) */
 static struct {
-  unsigned hook, hook_busy, vblank_draw, repaired, frames, sync_mask, tops, polled, top_changes;
+  unsigned hook, hook_busy, vblank_draw, repaired, frames, sync_mask, tops, polled, top_changes, gpu, gpu_put;
   void* top[3];
   int fmt;
 } s_st;
-static char s_report[160];
+static char s_report[240];
 static volatile int s_report_ready;
 
 static void stat_top(void* top)
@@ -517,9 +517,9 @@ static void stat_finish(void)
     return;                         /* the last line was not taken yet */
   snprintf(s_report, sizeof(s_report),
            "card: %u vblanks, game frames %u (busy %u, sync mask %u, buffers %u, fmt %d), "
-           "drawn at vblank %u, repaired %u, between frames %u, screen moved %u\r\n",
+           "drawn at vblank %u, repaired %u, between frames %u, screen moved %u, gpu done %u (put %u)\r\n",
            s_st.frames, s_st.hook, s_st.hook_busy, s_st.sync_mask, s_st.tops, s_st.fmt,
-           s_st.vblank_draw, s_st.repaired, s_st.polled, s_st.top_changes);
+           s_st.vblank_draw, s_st.repaired, s_st.polled, s_st.top_changes, s_st.gpu, s_st.gpu_put);
   s_report_ready = 1;
 }
 
@@ -578,6 +578,28 @@ void notice_poll(void)
   }
   if (top != 0 && bw >= 480 && bw <= 1024 && !card_present(top, bw, fmt)) {
     s_st.polled++;
+    put_card(top, bw, fmt);
+    s_last_top = top;
+  }
+  unlock_card();
+}
+
+/* The game waited for the GPU to finish (sceGeDrawSync / sceGeListSync):
+ * the screen picture is complete now. If the GPU drew over the card, put
+ * it back at once, instead of waiting for the next vblank. */
+void notice_after_gpu(void)
+{
+  void* top = 0;
+  int bw = 0, fmt = 0;
+
+  if (!notice_active())
+    return;
+  s_st.gpu++;
+  if (!lock_card())
+    return;
+  sceDisplayGetFrameBuf(&top, &bw, &fmt, PSP_DISPLAY_SETBUF_IMMEDIATE);
+  if (top != 0 && bw >= 480 && bw <= 1024 && !card_present(top, bw, fmt)) {
+    s_st.gpu_put++;
     put_card(top, bw, fmt);
     s_last_top = top;
   }

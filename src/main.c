@@ -40,7 +40,7 @@
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.2.0-beta4"
+#define VERSION_STR "1.2.0-beta5"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -360,7 +360,7 @@ static void wait_ps1_code(void)
   sceKernelDelayThread(2 * 1000 * 1000);   /* let it set up its data */
 }
 
-/* ---- PS1 diagnostics: how POPS draws (GE calls, which screen areas it redraws) ---- */
+/* ---- the GPU hooks, and diagnostics of how the game draws (GE calls, redrawn screen areas) ---- */
 
 #define GE_FUNCS 4
 static const uint32_t s_ge_nid[GE_FUNCS] = { 0xAB49E76A, 0x1C0D95A6, 0xB287BD61, 0x03444EB4 };
@@ -368,10 +368,35 @@ static const char* const s_ge_name[GE_FUNCS] = { "ListEnQueue", "ListEnQueueHead
 static volatile uint32_t s_ge_calls[GE_FUNCS];
 static int (*s_ge_orig[GE_FUNCS])(void*, void*, void*, void*);
 
+static volatile uint32_t s_setfb_calls;  /* frames the game showed through sceDisplaySetFrameBuf */
+
 static int ge_hook0(void* a, void* b, void* c, void* d) { s_ge_calls[0]++; return s_ge_orig[0](a, b, c, d); }
 static int ge_hook1(void* a, void* b, void* c, void* d) { s_ge_calls[1]++; return s_ge_orig[1](a, b, c, d); }
-static int ge_hook2(void* a, void* b, void* c, void* d) { s_ge_calls[2]++; return s_ge_orig[2](a, b, c, d); }
-static int ge_hook3(void* a, void* b, void* c, void* d) { s_ge_calls[3]++; return s_ge_orig[3](a, b, c, d); }
+
+/* sceGeDrawSync(mode) / sceGeListSync(qid, mode): with mode 0 the game waits
+ * until the GPU has finished drawing. Right after that the picture on screen
+ * is complete, so the card goes back on top of it if the GPU covered it.
+ * This is what keeps the card steady in games that never flip buffers
+ * (GTA VCS, and possibly POPS). */
+static int ge_hook2(void* a, void* b, void* c, void* d)
+{
+  int r;
+  s_ge_calls[2]++;
+  r = s_ge_orig[2](a, b, c, d);
+  if ((int)a == 0)
+    notice_after_gpu();
+  return r;
+}
+
+static int ge_hook3(void* a, void* b, void* c, void* d)
+{
+  int r;
+  s_ge_calls[3]++;
+  r = s_ge_orig[3](a, b, c, d);
+  if ((int)b == 0)
+    notice_after_gpu();
+  return r;
+}
 
 static void hook_ge(void)
 {
@@ -385,7 +410,7 @@ static void hook_ge(void)
       found++;
     }
   }
-  sprintf(s_line, "diag: %d of %d GE functions hooked for counting\r\n", found, GE_FUNCS);
+  sprintf(s_line, "display: %d of %d GPU functions hooked (card redrawn after the GPU finishes)\r\n", found, GE_FUNCS);
   log_str(s_line);
 }
 
@@ -431,11 +456,11 @@ static void diag_row(void* fb, int bw, int fmt, int y)
   log_str(s_line);
 }
 
-static int ps1_diag_thread(SceSize args, void* argp)
+static int diag_thread(SceSize args, void* argp)
 {
   void* fb = 0;
   int bw = 0, fmt = 0, i;
-  uint32_t before[GE_FUNCS];
+  uint32_t before[GE_FUNCS], setfb_before;
   (void)args; (void)argp;
 
   sceKernelDelayThread(20 * 1000 * 1000);
@@ -444,7 +469,10 @@ static int ps1_diag_thread(SceSize args, void* argp)
   log_str(s_line);
   for (i = 0; i < GE_FUNCS; i++)
     before[i] = s_ge_calls[i];
+  setfb_before = s_setfb_calls;
   sceKernelDelayThread(5 * 1000 * 1000);
+  sprintf(s_line, "diag: sceDisplaySetFrameBuf: %u calls per second\r\n", (unsigned)((s_setfb_calls - setfb_before) / 5));
+  log_str(s_line);
   for (i = 0; i < GE_FUNCS; i++) {
     sprintf(s_line, "diag: sceGe%s: %u calls per second\r\n", s_ge_name[i], (unsigned)((s_ge_calls[i] - before[i]) / 5));
     log_str(s_line);
@@ -458,11 +486,11 @@ static int ps1_diag_thread(SceSize args, void* argp)
   return 0;
 }
 
-static void start_ps1_diag(void)
+static void start_diag(void)
 {
   SceUID th;
   hook_ge();
-  th = sceKernelCreateThread("RAAgentPs1Diag", ps1_diag_thread, 0x30, 0x2000, 0, NULL);
+  th = sceKernelCreateThread("RAAgentDiag", diag_thread, 0x30, 0x2000, 0, NULL);
   if (th >= 0)
     sceKernelStartThread(th, 0, NULL);
 }
@@ -570,6 +598,7 @@ static int (*s_orig_setfb)(void* top, int bw, int fmt, int sync);
 
 static int setfb_hook(void* top, int bw, int fmt, int sync)
 {
+  s_setfb_calls++;
   if (top)
     notice_on_frame(top, bw, fmt, sync);
   return s_orig_setfb(top, bw, fmt, sync);
@@ -588,7 +617,7 @@ static void hook_display(void)
 /* one line in the log after each card: how it reached the screen */
 static void card_report(void)
 {
-  char line[160];
+  char line[240];
   if (notice_report(line, sizeof(line)))
     log_str(line);
 }
@@ -1355,10 +1384,9 @@ static int agent_thread(SceSize args, void* argp)
   log_str(hook_savedata() ? "savedata: memory stick writes pause while the game saves\r\n"
                           : "savedata: hook not found\r\n");
   chime_start();
-  if (s_ps1) {
+  if (s_ps1)
     start_card_poll();
-    start_ps1_diag();
-  }
+  start_diag();                    /* GPU hooks for every game; one diag report after 20 s */
   log_flush();
 
   if (s_ps1)

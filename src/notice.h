@@ -35,6 +35,9 @@ int notice_report(char* out, int n);
 int notice_active(void);
 void notice_poll(void);
 
+/* Call right after the game waited for the GPU to finish drawing. */
+void notice_after_gpu(void);
+
 /* Supplied by the platform: 48x48 RGB888 badge for this achievement, or 0. */
 const uint8_t* notice_badge(uint32_t id);
 
