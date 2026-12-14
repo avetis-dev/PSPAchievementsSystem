@@ -489,6 +489,7 @@ class Bridge:
         self.client.on_other = self.on_client_packet
         self.game = None          # dict serial/hash/title from HELO
         self.game_started = time.time()
+        self.last_unlock = 0
         self.loaded_hash = None   # hash whose watch list the PSP has
         self.count = 0
         self.snap_bytes = 0
@@ -510,6 +511,7 @@ class Bridge:
             ach_id = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
             points = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
             self.stats["unlocks"] += 1
+            self.last_unlock = ach_id
             ding()
 
             def announce():  # HTTP calls: keep them off the main loop
@@ -1139,6 +1141,9 @@ def discord_disabled():
     return False
 
 
+_SAID_GAME_KEYS = False
+
+
 def client_game():
     """Game id, icon URL and Rich Presence text from the xeRAbora client's page, if it has them."""
     out = {}
@@ -1171,6 +1176,12 @@ def client_game():
             for v in node:
                 walk(v)
     walk(state)
+    global _SAID_GAME_KEYS
+    if not out.get("icon") and not _SAID_GAME_KEYS:
+        _SAID_GAME_KEYS = True
+        keys = sorted({k for k in (state.get("game") or {}) if isinstance(state.get("game"), dict)} if isinstance(state, dict) else [])
+        log("Discord: the client gives no game picture, showing an achievement badge instead"
+            + (f" (game fields: {', '.join(keys)[:200]})" if keys else "") + ".")
     icon = out.get("icon", "")
     if icon.startswith("/"):
         out["icon"] = "https://media.retroachievements.org" + icon
@@ -1290,8 +1301,8 @@ class DiscordPresence:
         act = {"type": 0, "details": (title or "PSP")[:128], "timestamps": {"start": int(started)}}
         count = f"🏆 {unlocked} / {total}" if total else ""
         act["state"] = (extra.get("presence") or count or "RetroAchievements")[:128]
-        assets = {"large_image": extra.get("icon") or "logo",
-                  "large_text": (count + " · RetroAchievements" if count else "RetroAchievements")[:128]}
+        hover = " · ".join(x for x in (extra.get("icon_text"), count) if x) or "RetroAchievements"
+        assets = {"large_image": extra.get("icon") or "logo", "large_text": hover[:128]}
         act["assets"] = assets
         if extra.get("id"):
             act["buttons"] = [{"label": "RetroAchievements", "url": f"https://retroachievements.org/game/{extra['id']}"}]
@@ -1317,7 +1328,17 @@ def discord_update(bridge):
     total = len([a for a in achs if isinstance(a.get("id"), int) and a.get("id") < WARNING_ID])
     unlocked = len([a for a in achs if a.get("state") == 2 and isinstance(a.get("id"), int) and a.get("id") < WARNING_ID])
     g = bridge.game
-    DISCORD.show(g.get("ra_title") or g.get("title"), unlocked, total, bridge.game_started, client_game())
+    extra = client_game()
+    if not extra.get("icon"):
+        # no game picture from the client: the badge of the last unlocked achievement
+        # (this session first), else of any unlocked one, else of the first in the set
+        real = [a for a in achs if isinstance(a.get("id"), int) and a.get("id") < WARNING_ID and a.get("badge")]
+        pick = next((a for a in real if a.get("id") == getattr(bridge, "last_unlock", 0)), None)
+        pick = pick or next((a for a in reversed(real) if a.get("state") == 2), None) or (real[0] if real else None)
+        if pick:
+            extra["icon"] = BADGE_URL.format(pick.get("badge"))
+            extra["icon_text"] = pick.get("title") or ""
+    DISCORD.show(g.get("ra_title") or g.get("title"), unlocked, total, bridge.game_started, extra)
 
 
 def discord_clear():
