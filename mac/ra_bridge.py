@@ -488,6 +488,7 @@ class Bridge:
         self.client = client
         self.client.on_other = self.on_client_packet
         self.game = None          # dict serial/hash/title from HELO
+        self.game_started = time.time()
         self.loaded_hash = None   # hash whose watch list the PSP has
         self.count = 0
         self.snap_bytes = 0
@@ -516,6 +517,7 @@ class Bridge:
                 log(f"🏆 ACHIEVEMENT UNLOCKED! {info.get('title', '')} (id {ach_id}, {points} points)")
                 notify(tr("unlocked_title"), f"{info.get('title', '')} (+{points})", sound=True)
                 self.notify_psp(ach_id, points, info)
+                discord_update(self)
             threading.Thread(target=announce, daemon=True).start()
         # RAO1/RAA1/RAC1 outside a request, RAR1 (reset), RAJ1 (gamepad): ignored
 
@@ -785,6 +787,7 @@ class Bridge:
         global CURRENT
         CURRENT = self
         last_status = time.time()
+        last_discord = time.time()
         while self.usb.alive:
             try:
                 tag, p = self.usb.frames.get(timeout=0.2)
@@ -810,6 +813,7 @@ class Bridge:
                     if game["hash"] in self.refused:
                         continue
                     self.game = game
+                    self.game_started = time.time()
                     self.streaming = False
                     log(f"[PSP] {game['agent']}: {game['title']} ({game['serial']}), hash {game['hash']}")
                     notify(APP, tr("psp_connected", title=game['title']))
@@ -824,6 +828,9 @@ class Bridge:
             elif tag == "SETK":
                 log(f"✅ Offline cards: the PSP saved the set ({p.decode('ascii', 'replace')}).")
 
+            if self.streaming and time.time() - last_discord >= 30:
+                threading.Thread(target=discord_update, args=(self,), daemon=True).start()
+                last_discord = time.time()
             if TEST_FILE and os.path.exists(TEST_FILE):
                 try:
                     os.remove(TEST_FILE)
@@ -848,6 +855,7 @@ class Bridge:
                     print(f"\r  {line} | t+Enter = test notification   ", end="", flush=True)
                 st["snaps"] = st["bytes"] = st["gaps_s"] = 0
                 last_status = time.time()
+        discord_clear()
         log("PSP disconnected.")
 
     def log_ach_states(self):
@@ -1003,6 +1011,7 @@ class Bridge:
                     log(f"⚠️  Could not get the achievement titles from the client: {LAST_STATE_ERROR}")
                 notify(APP, tr("game_ready", title=self.game['title']))
                 threading.Thread(target=self.sync_set, args=(dict(self.game),), daemon=True).start()
+                threading.Thread(target=discord_update, args=(self,), daemon=True).start()
         self.busy = True
         threading.Thread(target=work, daemon=True).start()
 
@@ -1113,6 +1122,209 @@ def keyboard():
             CURRENT.test_notice()
 
 
+# ---------------------------------------------------------------- Discord status
+# "Playing PSP for xeRAbora: <game>, 🏆 3 / 136" under the user's name in Discord,
+# through the Discord app's local IPC (Rich Presence). Only while a game streams
+# over the cable. Off: --no-discord, or a file no_discord.txt next to the app.
+DISCORD_APP_ID = "1582124077131370508"
+DISCORD_ON = True
+
+
+def discord_disabled():
+    if not DISCORD_ON or os.environ.get("PSPXB_NO_DISCORD"):
+        return True
+    for d in (os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.abspath(sys.executable)), os.getcwd()):
+        if os.path.exists(os.path.join(d, "no_discord.txt")):
+            return True
+    return False
+
+
+def client_game():
+    """Game id, icon URL and Rich Presence text from the xeRAbora client's page, if it has them."""
+    out = {}
+    try:
+        with _NO_PROXY.open(CLIENT_PAGE, timeout=5) as r:
+            raw = r.read().decode("utf-8", "replace")
+        import re
+        fixed = re.sub(r'(":-?\d+),(\d+)(?=[,}\]])', r"\1.\2", raw)
+        fixed = re.sub(r':\s*-?(nan|inf|NaN|Infinity)\b', ":null", fixed)
+        state = json.loads(fixed)
+    except Exception:  # noqa: BLE001
+        return out
+
+    def walk(node):
+        if isinstance(node, dict):
+            if "achievements" in node and any(k in node for k in ("title", "name")):
+                for k, v in node.items():
+                    kl = k.lower()
+                    if kl in ("id", "game_id", "gameid") and isinstance(v, int) and v > 0:
+                        out.setdefault("id", v)
+                    elif isinstance(v, str) and v and ("icon" in kl or kl in ("image", "image_url", "badge_url")):
+                        out.setdefault("icon", v)
+                    elif isinstance(v, str) and v and "presence" in kl:
+                        out.setdefault("presence", v)
+            for k, v in node.items():
+                if isinstance(v, str) and v and "presence" in k.lower():
+                    out.setdefault("presence", v)
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+    walk(state)
+    icon = out.get("icon", "")
+    if icon.startswith("/"):
+        out["icon"] = "https://media.retroachievements.org" + icon
+    elif icon and not icon.startswith("http"):
+        out["icon"] = "https://media.retroachievements.org/Images/" + icon + ("" if icon.endswith(".png") else ".png")
+    return out
+
+
+class DiscordPresence:
+    """Talks to the Discord app on this computer. Never raises and never blocks
+    the bridge: without Discord it quietly tries again later."""
+
+    def __init__(self):
+        self.conn = None
+        self.want = None          # the activity to show (None: clear)
+        self.shown = "-"          # what Discord shows now (json), "-" = unknown
+        self.next_try = 0.0
+        self.said_ok = False
+        self.wake = threading.Event()
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    # -- the IPC: frames of <u32 op><u32 length><json>
+    def _paths(self):
+        if os.name == "nt":
+            return [r"\\.\pipe\discord-ipc-%d" % i for i in range(10)]
+        out = []
+        for base in [os.environ.get(k) for k in ("XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP")] + ["/tmp"]:
+            if not base:
+                continue
+            for sub in ("", "app/com.discordapp.Discord", "snap.discord", ".flatpak/com.discordapp.Discord/xdg-run"):
+                for i in range(10):
+                    out.append(os.path.join(base, sub, f"discord-ipc-{i}"))
+        return out
+
+    def _write(self, op, obj):
+        data = json.dumps(obj).encode("utf-8")
+        frame = struct.pack("<II", op, len(data)) + data
+        if os.name == "nt":
+            self.conn.write(frame)
+            self.conn.flush()
+        else:
+            self.conn.sendall(frame)
+
+    def _read_exact(self, n):
+        buf = b""
+        while len(buf) < n:
+            part = self.conn.read(n - len(buf)) if os.name == "nt" else self.conn.recv(n - len(buf))
+            if not part:
+                raise OSError("Discord closed the connection")
+            buf += part
+        return buf
+
+    def _read(self):
+        op, n = struct.unpack("<II", self._read_exact(8))
+        return op, json.loads(self._read_exact(n).decode("utf-8", "replace") or "{}")
+
+    def _close(self):
+        try:
+            if self.conn:
+                self.conn.close()
+        except OSError:
+            pass
+        self.conn = None
+        self.shown = "-"
+
+    def _connect(self):
+        for path in self._paths():
+            try:
+                if os.name == "nt":
+                    self.conn = open(path, "r+b", buffering=0)
+                else:
+                    if not os.path.exists(path):
+                        continue
+                    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    s.settimeout(5)
+                    s.connect(path)
+                    self.conn = s
+                self._write(0, {"v": 1, "client_id": DISCORD_APP_ID})
+                op, data = self._read()
+                if op == 1 and data.get("evt") == "READY":
+                    if not self.said_ok:
+                        log("Discord: connected, your status shows the game while it streams.")
+                        self.said_ok = True
+                    return True
+                self._close()
+            except (OSError, ValueError, struct.error, AttributeError):
+                self._close()
+        return False
+
+    def _loop(self):
+        while True:
+            self.wake.wait(5)
+            self.wake.clear()
+            want = json.dumps(self.want, sort_keys=True)
+            if want == self.shown:
+                continue
+            if self.conn is None:
+                if time.time() < self.next_try or (self.want is None and self.shown == "-"):
+                    continue
+                if not self._connect():
+                    self.next_try = time.time() + 20
+                    continue
+            try:
+                self._write(1, {"cmd": "SET_ACTIVITY", "nonce": str(time.time()),
+                                "args": {"pid": os.getpid(), "activity": self.want}})
+                op, data = self._read()
+                if data.get("evt") == "ERROR":
+                    log(f"Discord did not take the status: {data.get('data', {}).get('message', data)}")
+                self.shown = want
+            except (OSError, ValueError, struct.error):
+                self._close()
+                self.next_try = time.time() + 5
+
+    # -- what the bridge calls
+    def show(self, title, unlocked, total, started, extra=None):
+        extra = extra or {}
+        act = {"type": 0, "details": (title or "PSP")[:128], "timestamps": {"start": int(started)}}
+        count = f"🏆 {unlocked} / {total}" if total else ""
+        act["state"] = (extra.get("presence") or count or "RetroAchievements")[:128]
+        assets = {"large_image": extra.get("icon") or "logo",
+                  "large_text": (count + " · RetroAchievements" if count else "RetroAchievements")[:128]}
+        act["assets"] = assets
+        if extra.get("id"):
+            act["buttons"] = [{"label": "RetroAchievements", "url": f"https://retroachievements.org/game/{extra['id']}"}]
+        self.want = act
+        self.wake.set()
+
+    def clear(self):
+        self.want = None
+        self.wake.set()
+
+
+DISCORD = None
+
+
+def discord_update(bridge):
+    """Refresh the status from the client's view of the set (call off the main loop)."""
+    global DISCORD
+    if discord_disabled() or not bridge.streaming or not bridge.game:
+        return
+    if DISCORD is None:
+        DISCORD = DiscordPresence()
+    achs = client_achievements()
+    total = len([a for a in achs if isinstance(a.get("id"), int) and a.get("id") < WARNING_ID])
+    unlocked = len([a for a in achs if a.get("state") == 2 and isinstance(a.get("id"), int) and a.get("id") < WARNING_ID])
+    g = bridge.game
+    DISCORD.show(g.get("ra_title") or g.get("title"), unlocked, total, bridge.game_started, client_game())
+
+
+def discord_clear():
+    if DISCORD is not None:
+        DISCORD.clear()
+
+
 def serve(client="127.0.0.1:18194", usb=f"{USB_HOST}:{USB_PORT}", stop=None):
     """Runs the bridge until stop (a threading.Event) is set: reconnects
     to usbhostfs_pc and to the client whenever either goes away."""
@@ -1137,7 +1349,10 @@ def main():
     ap.add_argument("--recordings", help="folder the PSP copies offline recordings to (host0:/recordings)")
     ap.add_argument("--replay-speed", type=int, default=10, help="offline replay speed (x real time)")
     ap.add_argument("--lang", default="", help="language of the notifications: en, pt, es, ru (default: the computer's)")
+    ap.add_argument("--no-discord", action="store_true", help="do not show the game in your Discord status")
     a = ap.parse_args()
+    global DISCORD_ON
+    DISCORD_ON = not a.no_discord
     set_lang(a.lang)
     global LOG_MODE, NOTIFY, TEST_FILE, RECORDINGS_DIR, REPLAY_SPEED
     LOG_MODE, NOTIFY, TEST_FILE = a.log, a.notify, a.test_file
