@@ -187,8 +187,9 @@ profile and on the PSP screen. **Stop** turns everything off.
 - **Newer xeRAbora client:** put the new `xerabora.exe` or
   `xerabora-macos` into the `windows` or `mac` folder, over the old one.
 - **Discord status:** while a game plays over the cable, your Discord
-  status shows *Playing PSP for xeRAbora* with the game, its picture and
-  your achievement count (the Discord app must run on the same computer).
+  status shows *Playing PSP for xeRAbora* with the game, your achievement
+  count and the badge of your latest achievement (the Discord app must run
+  on the same computer).
   Don't want it? Put an empty file named `no_discord.txt` into the
   `windows`, `mac` or `linux` folder.
 
