@@ -22,6 +22,10 @@ common() {  # <folder> <system> <steps>
 PSP for xeRAbora $VERSION for $2
 RetroAchievements on a real PSP, through the xeRAbora client.
 
+Easiest: start the app, put the PSP in USB mode (Settings -> USB Connection)
+and press "Install on PSP" (Linux: bash linux/psp-for-xerabora.sh install).
+It does steps 1 and 2 for you.
+
 1. Copy the SEPLUGINS folder to the root of your memory stick, next to the
    PSP folder (not inside it), so that ms0:/SEPLUGINS/pspforxerabora/ holds
    pspforxerabora.prx and usbhostfs.prx.
@@ -49,7 +53,7 @@ rm -rf "$OUT"
 common "$OUT" "Mac" "3. Put xerabora-macos 2.5.0 (from github.com/hacan359/xerabora/releases)
    into the mac folder and double-click \"PSP for xeRAbora\"."
 mkdir -p "$OUT/mac"
-( cd "$ROOT/mac" && cp -R "PSP for xeRAbora.app" ra_bridge.py lang.py setup_mac.sh \
+( cd "$ROOT/mac" && cp -R "PSP for xeRAbora.app" ra_bridge.py lang.py psp_install.py setup_mac.sh \
     usbhostfs usbhostfs_pc libusb-1.0.30.tar.bz2 "$OUT/mac/" )
 chmod +x "$OUT/mac/setup_mac.sh" "$OUT/mac/PSP for xeRAbora.app/Contents/MacOS/launcher"
 pack "$NAME"
@@ -58,13 +62,13 @@ pack "$NAME"
 NAME="PSP-for-xeRAbora-$VERSION-Linux"
 OUT="$ROOT/dist/$NAME"
 rm -rf "$OUT"
-common "$OUT" "Linux" "3. Put xerabora-linux-x86_64 (or xerabora-linux-aarch64 on ARM), 2.5.0 or
-   newer, from github.com/hacan359/xerabora/releases into the linux folder.
+common "$OUT" "Linux" "3. Put xerabora-linux-x86_64 (or xerabora-linux-aarch64 on ARM), 2.5.0,
+   from github.com/hacan359/xerabora/releases into the linux folder.
 4. Run:  bash linux/psp-for-xerabora.sh
    The first start builds the USB link (needs gcc and make) and offers to
    install a udev rule so the PSP works without root."
 mkdir -p "$OUT/linux"
-( cd "$ROOT/mac" && cp -R ra_bridge.py lang.py usbhostfs usbhostfs_pc libusb-1.0.30.tar.bz2 "$OUT/linux/" )
+( cd "$ROOT/mac" && cp -R ra_bridge.py lang.py psp_install.py usbhostfs usbhostfs_pc libusb-1.0.30.tar.bz2 "$OUT/linux/" )
 ( cd "$ROOT/linux" && cp psp-for-xerabora.sh setup_linux.sh 99-psp-for-xerabora.rules "$OUT/linux/" )
 chmod +x "$OUT/linux/psp-for-xerabora.sh" "$OUT/linux/setup_linux.sh"
 pack "$NAME"

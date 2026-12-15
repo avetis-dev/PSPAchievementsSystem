@@ -103,6 +103,15 @@ On the Mac, also download `xerabora-macos` from the
 
 ### 2. Put the plugin on the PSP
 
+**The easy way (new in 1.2.1):** do step 3 first, start the app, put the
+PSP in USB mode (**Settings → USB Connection**) and press **Install on
+PSP** (on Linux: `bash linux/psp-for-xerabora.sh install`). It copies the
+plugin to the right folder and adds the lines to `PLUGINS.TXT` for you
+(a backup of the file is kept). Then eject the PSP safely, leave USB mode
+and restart the PSP.
+
+**By hand:**
+
 1. Connect the PSP with the USB cable and open **Settings → USB
    Connection** on the PSP. The memory stick shows up on the computer.
 2. Copy the **`SEPLUGINS`** folder from the zip to the **root** of the

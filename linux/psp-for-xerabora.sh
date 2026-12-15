@@ -1,6 +1,8 @@
 #!/bin/bash
 # PSP for xeRAbora on Linux: starts the xeRAbora client (unless it already
 # runs), the USB link and the bridge. Ctrl+C stops everything it started.
+# "bash psp-for-xerabora.sh install" puts the plugin on the PSP's memory stick
+# (PSP in USB mode) instead.
 # The log shows here; a copy goes to logs/bridge.log.
 DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$DIR" || exit 1
@@ -8,6 +10,12 @@ LOGS="$DIR/logs"
 mkdir -p "$LOGS" host0
 
 command -v python3 >/dev/null 2>&1 || { echo "python3 is missing: install it and run this again."; exit 1; }
+
+# "install": put the plugin on the PSP's memory stick (PSP in USB mode), then stop
+if [ "$1" = "install" ]; then
+  shift
+  exec python3 psp_install.py "$@"
+fi
 
 # first run: build the USB part
 if [ ! -x ./usbhostfs_pc_bin ]; then
