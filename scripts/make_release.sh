@@ -1,8 +1,9 @@
 #!/bin/bash
 # Packs one zip per system from a built plugin:
-#   dist/PSP-for-xeRAbora-<version>-Mac.zip       PSP/ + mac/
-#   dist/PSP-for-xeRAbora-<version>-Windows.zip   PSP/ + windows/   (when WIN_DIR holds the Windows build)
-# PSP/SEPLUGINS/pspforxerabora/ goes to the root of the memory stick.
+#   dist/PSP-for-xeRAbora-<version>-Mac.zip       SEPLUGINS/ + mac/
+#   dist/PSP-for-xeRAbora-<version>-Windows.zip   SEPLUGINS/ + windows/   (when WIN_DIR holds the Windows build)
+#   dist/PSP-for-xeRAbora-<version>-Linux.zip     SEPLUGINS/ + linux/
+# SEPLUGINS/pspforxerabora/ goes to the root of the memory stick (ms0:/SEPLUGINS).
 # Usage: [WIN_DIR=<folder>] scripts/make_release.sh <version>
 set -e
 VERSION="${1:?usage: make_release.sh <version>}"
@@ -10,18 +11,20 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 [ -f "$ROOT/pspforxerabora.prx" ] || { echo "build the plugin first (make)"; exit 1; }
 
-# common part: the PSP folder, licenses, a short README
+# common part: the SEPLUGINS folder, licenses, a short README
 common() {  # <folder> <system> <steps>
   local out="$1"
-  mkdir -p "$out/PSP/SEPLUGINS/pspforxerabora"
-  cp "$ROOT/pspforxerabora.prx" "$ROOT/third_party/psplink/usbhostfs.prx" "$out/PSP/SEPLUGINS/pspforxerabora/"
+  mkdir -p "$out/SEPLUGINS/pspforxerabora"
+  cp "$ROOT/pspforxerabora.prx" "$ROOT/third_party/psplink/usbhostfs.prx" "$out/SEPLUGINS/pspforxerabora/"
   cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY.md" "$out/"
   cp "$ROOT/third_party/psplink/LICENSE" "$out/LICENSE-PSPLINK.txt"
   cat > "$out/README.txt" <<EOF
 PSP for xeRAbora $VERSION for $2
 RetroAchievements on a real PSP, through the xeRAbora client.
 
-1. Copy the PSP folder to the root of your memory stick.
+1. Copy the SEPLUGINS folder to the root of your memory stick, next to the
+   PSP folder (not inside it), so that ms0:/SEPLUGINS/pspforxerabora/ holds
+   pspforxerabora.prx and usbhostfs.prx.
 2. Add this line to ms0:/SEPLUGINS/PLUGINS.TXT and restart the PSP:
      game, ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx, on
    For PS1 games (EBOOT.PBP), add this line too:
