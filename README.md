@@ -90,9 +90,9 @@ in Documents):
 
 | Your computer | File | What is inside |
 |---|---|---|
-| Windows | `PSP-for-xeRAbora-<version>-Windows.zip` | `PSP` folder, `windows` folder with the app **and the xeRAbora client** (`xerabora.exe`) |
-| Mac | `PSP-for-xeRAbora-<version>-Mac.zip` | `PSP` folder, `mac` folder with the app |
-| Linux | `PSP-for-xeRAbora-<version>-Linux.zip` | `PSP` folder, `linux` folder with the start script |
+| Windows | `PSP-for-xeRAbora-<version>-Windows.zip` | `SEPLUGINS` folder, `windows` folder with the app **and the xeRAbora client** (`xerabora.exe`) |
+| Mac | `PSP-for-xeRAbora-<version>-Mac.zip` | `SEPLUGINS` folder, `mac` folder with the app |
+| Linux | `PSP-for-xeRAbora-<version>-Linux.zip` | `SEPLUGINS` folder, `linux` folder with the start script |
 
 On the Mac, also download `xerabora-macos` from the
 [xeRAbora releases](https://github.com/hacan359/xerabora/releases)
@@ -105,13 +105,17 @@ On the Mac, also download `xerabora-macos` from the
 
 1. Connect the PSP with the USB cable and open **Settings → USB
    Connection** on the PSP. The memory stick shows up on the computer.
-2. Copy the **`PSP`** folder from the zip to the root of the memory stick,
-   merging it with the `PSP` folder that is already there.
-3. Open `PSP/SEPLUGINS/PLUGINS.TXT` in a text editor (create it if it is
-   not there) and add this line:
+2. Copy the **`SEPLUGINS`** folder from the zip to the **root** of the
+   memory stick, next to the `PSP` folder (not inside it). If there is a
+   `SEPLUGINS` folder there already, merge them.
+3. Open `SEPLUGINS/PLUGINS.TXT` in the root of the memory stick in a text
+   editor (create it if it is not there) and add this line:
    ```
    game, ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx, on
    ```
+   (`ms0:/` is the root of the memory stick.) If an older version of this
+   guide made you put the plugin in `PSP/SEPLUGINS/`, move the
+   `pspforxerabora` folder to `SEPLUGINS/` in the root.
    Delete any line with `PSPAchievementsNG.prx` or `PspAchievements.prx`
    from the old plugin.
 
@@ -121,7 +125,8 @@ On the Mac, also download `xerabora-macos` from the
    ```
 4. Leave USB mode and restart the PSP.
 
-**Check:** `PSP/SEPLUGINS/pspforxerabora/` holds `pspforxerabora.prx`
+**Check:** `SEPLUGINS/pspforxerabora/` in the root of the memory stick
+(that is `ms0:/SEPLUGINS/pspforxerabora/`) holds `pspforxerabora.prx`
 and `usbhostfs.prx`. After you start a game once, a `log.txt` appears
 next to them.
 
@@ -173,7 +178,7 @@ profile and on the PSP screen. **Stop** turns everything off.
 
 ### Updating from an older version
 
-1. Replace `PSP/SEPLUGINS/pspforxerabora/pspforxerabora.prx` with the
+1. Replace `ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx` with the
    new one and restart the PSP. Keep the rest of that folder: it holds
    your offline recordings and saved sets.
 2. Replace the `windows` or `mac` folder with the new one. Your xeRAbora

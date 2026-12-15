@@ -27,11 +27,12 @@ together.
 1. Connect the PSP to the PC with the cable and open **Settings → USB
    Connection** on the PSP. The memory stick shows up in Windows as a
    drive.
-2. Copy the **`PSP`** folder from the zip onto that drive, into its root.
-   Windows may ask to merge it with the `PSP` folder that is already
-   there: say yes. You now have `PSP\SEPLUGINS\pspforxerabora\` with two
-   files in it.
-3. Open `PSP\SEPLUGINS\PLUGINS.TXT` in Notepad (create it if it is not
+2. Copy the **`SEPLUGINS`** folder from the zip onto that drive, into its
+   root, next to the `PSP` folder (not inside it). If Windows asks to
+   merge it with a `SEPLUGINS` folder that is already there, say yes. You
+   now have `SEPLUGINS\pspforxerabora\` in the root of the drive, with
+   `pspforxerabora.prx` and `usbhostfs.prx` in it.
+3. Open `SEPLUGINS\PLUGINS.TXT` (in the root of the drive) in Notepad (create it if it is not
    there) and add this line:
    ```
    game, ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx, on
