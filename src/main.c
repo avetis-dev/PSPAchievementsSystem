@@ -41,7 +41,7 @@
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.2.0"
+#define VERSION_STR "1.2.1"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -525,6 +525,14 @@ static void start_diag(void)
     if (fd >= 0)
       sceIoClose(fd);
     s_gpu_tricks = s_ps1 || fd >= 0;
+    fd = sceIoOpen("ms0:/SEPLUGINS/pspforxerabora/nocopy.txt", PSP_O_RDONLY, 0);
+    if (fd < 0)
+      fd = sceIoOpen("ef0:/SEPLUGINS/pspforxerabora/nocopy.txt", PSP_O_RDONLY, 0);
+    if (fd >= 0) {
+      sceIoClose(fd);
+      s_gpu_tricks = 0;
+      log_str("display: nocopy.txt: no screen copy, the card is drawn the usual way\r\n");
+    }
   }
   if (s_gpu_tricks) {
     static PspGeCallbackData cb;           /* no handlers: only a valid id for our lists */
@@ -711,80 +719,39 @@ static uint32_t* ge_end(uint32_t* p)
   return p;
 }
 
-/* Where the screen copy (512 x 272 x up to 4 bytes) can live, tried in order:
- *  1. the game's user memory,
- *  2. the 4 MB "volatile" memory (sceSuspendForUser), when the game left it free,
- * GTA VCS leaves 109 KB of user memory and holds the volatile memory: there
- * the copy works only with ARK's extra memory option on. Kernel memory and the
- * GPU's 4 MB video memory mode were tried in beta9 and froze the game. */
-static int (*s_vmem_trylock)(int, void**, int*);
-static int (*s_vmem_unlock)(int);
-static unsigned (*s_edram_getsize)(void);
-static int (*s_edram_setsize)(int);
-static int s_own_kind;                  /* 1 user, 2 volatile, 3 vram, 4 kernel, 5 vram after 4 MB mode */
+/* The screen copy (512 x 272, 2 or 4 bytes a pixel) lives only in the game's
+ * own user memory. Never in the 4 MB "volatile" memory: the PS1 emulator uses
+ * it without locking it, and a copy there crashed the PSP (Spyro 2 offline,
+ * FF VII), which is why 1.2.1 dropped it. Not enough user memory: no copy,
+ * the card is drawn the usual way (it may blink). */
+static int s_own_kind;                  /* 1: user memory block */
 static int s_own_used;                  /* the memory the last copy used, for the log */
-static int s_own_edram_set;             /* we switched the GPU to 4 MB: back to 2 MB when done */
+static uint32_t s_own_size;             /* bytes of our screen copy */
 static char s_own_mem[160];             /* what was free, for the log */
 static uint32_t s_own_lists[2 * OWN_LIST_WORDS] __attribute__((aligned(64)));
 
-static void own_find_funcs(void)
+static uint32_t own_bytes(int fmt)
 {
-  static const char* const mods[] = { "sceSystemMemoryManager", "sceSuspend", "scePower_Service" };
-  int i;
-  for (i = 0; i < 3 && !s_vmem_trylock; i++) {
-    s_vmem_trylock = (int (*)(int, void**, int*))sctrlHENFindFunction(mods[i], "sceSuspendForUser", 0xA14F40B2);
-    s_vmem_unlock = (int (*)(int))sctrlHENFindFunction(mods[i], "sceSuspendForUser", 0xA569E425);
-  }
-  if (!s_vmem_unlock)
-    s_vmem_trylock = 0;
-  s_edram_getsize = (unsigned (*)(void))sctrlHENFindFunction("sceGE_Manager", "sceGe_user", 0x1F6752AD);
-  s_edram_setsize = (int (*)(int))sctrlHENFindFunction("sceGE_Manager", "sceGe_driver", 0x5BAA5439);
+  return OWN_W * OWN_H * (fmt == PSP_DISPLAY_PIXEL_FORMAT_8888 ? 4u : 2u);
 }
 
-static int own_alloc(void)
+static int own_alloc(int fmt)
 {
-  uint32_t need = OWN_W * OWN_H * 4 + 64, base = 0;
-  unsigned edram;
-  int rc;
-  void* ptr = 0;
-  int got = 0;
+  uint32_t need = own_bytes(fmt) + 64, base;
 
-  if (!s_edram_getsize && !s_vmem_trylock)
-    own_find_funcs();
   s_own_kind = 0;
-  s_own_lists[0] = 0;
-  edram = s_edram_getsize ? s_edram_getsize() : 0;
-
-  /* 1. user memory */
   s_own_blk = sceKernelAllocPartitionMemory(2, "RAAgentScreen", PSP_SMEM_High, need, NULL);
-  if (s_own_blk >= 0) {
-    base = (uint32_t)sceKernelGetBlockHeadAddr(s_own_blk);
-    s_own_kind = 1;
-    goto done;
-  }
-  /* 2. volatile memory */
-  rc = s_vmem_trylock ? s_vmem_trylock(0, &ptr, &got) : (int)0x80000001;
-  if (rc == 0 && ptr && got >= (int)need) {
-    base = (uint32_t)ptr;
-    s_own_kind = 2;
-    goto done;
-  }
-  if (rc == 0 && ptr)
-    s_vmem_unlock(0);
-done:
-  snprintf(s_own_mem, sizeof(s_own_mem),
-           "screen copy memory: user %u KB, kernel %u KB, volatile %s, video %u KB%s, used %d\r\n",
-           (unsigned)sceKernelPartitionMaxFreeMemSize(2) / 1024, (unsigned)sceKernelPartitionMaxFreeMemSize(1) / 1024,
-           !s_vmem_trylock ? "not found" : s_own_kind == 2 ? "ours" : "busy",
-           edram / 1024, s_edram_setsize ? "" : " (no 4 MB switch)", s_own_kind);
-  if (!s_own_kind) {
+  snprintf(s_own_mem, sizeof(s_own_mem), "screen copy memory: needs %u KB, user memory free %u KB%s\r\n",
+           (unsigned)(need / 1024), (unsigned)sceKernelPartitionMaxFreeMemSize(2) / 1024,
+           s_own_blk >= 0 ? "" : " (not enough: no copy)");
+  if (s_own_blk < 0) {
+    s_own_err = s_own_blk;
     s_own_blk = -1;
-    s_own_err = 0x80000003;
     return 0;
   }
-  if (s_own_kind != 1 && s_own_kind != 4)
-    s_own_blk = 0;                      /* "have memory" marker */
-  s_own_used = s_own_kind;
+  base = (uint32_t)sceKernelGetBlockHeadAddr(s_own_blk);
+  s_own_kind = s_own_used = 1;
+  s_own_size = need - 64;
   s_own_err = 0;
   base = (base + 63) & ~63u;
   s_own_fb = (void*)base;
@@ -795,16 +762,11 @@ done:
 
 static void own_free(void)
 {
-  if (s_own_kind == 1 || s_own_kind == 4)
+  if (s_own_kind == 1)
     sceKernelFreePartitionMemory(s_own_blk);
-  else if (s_own_kind == 2)
-    s_vmem_unlock(0);
-  else if (s_own_kind == 5 && s_own_edram_set && s_edram_setsize) {
-    s_edram_setsize(0x200000);
-    s_own_edram_set = 0;
-  }
   s_own_kind = 0;
   s_own_blk = -1;
+  s_own_size = 0;
 }
 
 static void own_build(void* src, int bw, int fmt)
@@ -826,8 +788,7 @@ static void own_build(void* src, int bw, int fmt)
   p = ge_copy(p, s, d, bw, fmt, 0, cy + ch, 480, 272 - cy - ch);           /* below it */
   ge_end(p);
   sceKernelDcacheWritebackInvalidateRange(s_own_lists, sizeof(s_own_lists));
-  if (((uint32_t)s_own_fb & 0x0F000000u) != 0x04000000u)     /* RAM, not video memory */
-    sceKernelDcacheWritebackInvalidateRange(s_own_fb, OWN_W * OWN_H * 4);
+  sceKernelDcacheWritebackInvalidateRange(s_own_fb, s_own_size);
 }
 
 /* our last GPU list is still queued or drawing */
@@ -861,7 +822,7 @@ static void own_tick(void)
 
   sceDisplayGetFrameBuf(&top, &bw, &fmt, PSP_DISPLAY_SETBUF_IMMEDIATE);
   if (!want) {
-    if (s_own_state == 2 && top == s_own_fb)
+    if (s_own_fb && top == s_own_fb && s_own_src)
       s_orig_setfb(s_own_src, s_own_bw, s_own_fmt, PSP_DISPLAY_SETBUF_NEXTFRAME);  /* the game's screen again */
     s_own_state = 0;
     if (s_own_blk >= 0 && !notice_active() && !own_busy() && ++s_own_wait > 3) {
@@ -877,9 +838,17 @@ static void own_tick(void)
   case 0:                                   /* start: copy the whole game screen once */
     if (!top || bw != OWN_W || fmt < 0 || fmt > 3 || top == s_own_fb || own_busy())
       return;
-    if (s_own_blk < 0 && !own_alloc()) {
-      s_own_failed = 1;
-      return;
+    if (s_own_blk >= 0 && s_own_size < own_bytes(fmt))
+      own_free();                           /* the game switched to 32-bit colour */
+    if (s_own_blk < 0) {
+      int ok = own_alloc(fmt);
+      log_str(s_own_mem);                   /* written now: if anything goes wrong next, it is in the log */
+      log_flush();
+      s_own_mem[0] = 0;
+      if (!ok) {
+        s_own_failed = 1;
+        return;
+      }
     }
     own_build(top, bw, fmt);
     if (own_enqueue(s_own_full))
@@ -1039,13 +1008,13 @@ static void card_report(void)
   if (notice_report(line, sizeof(line))) {
     log_str(line);
     if (s_own_copies || s_own_failed) {
-      static const char* const kinds[] = { "-", "user", "volatile", "video", "kernel", "video (4 MB mode)" };
+      static const char* const kinds[] = { "-", "user" };
       if (s_own_mem[0]) {
         log_str(s_own_mem);
         s_own_mem[0] = 0;
       }
       sprintf(line, "screen copy: shown %u times, %u GPU copies, memory %s, error 0x%08X%s\r\n",
-              s_own_shown, s_own_copies, kinds[s_own_used < 6 ? s_own_used : 0],
+              s_own_shown, s_own_copies, kinds[s_own_used == 1 ? 1 : 0],
               (unsigned)s_own_err, s_own_failed ? ", off" : "");
       log_str(line);
       if (s_ovl_runs || s_ovl_failed) {

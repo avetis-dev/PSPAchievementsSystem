@@ -2,7 +2,7 @@
 
 An agent for the [xeRAbora](https://github.com/hacan359/xerabora) protocol that runs on a
 **real PSP** (tested: PSP-3000 with ARK-5 CFW). The xeRAbora client is used
-unmodified (2.5.0 or newer).
+unmodified (2.5.0).
 
 ```
 PSP (pspforxerabora.prx, GAME plugin)

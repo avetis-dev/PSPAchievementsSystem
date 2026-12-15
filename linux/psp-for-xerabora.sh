@@ -44,7 +44,7 @@ else
     STARTED_XB="$(pgrep -f "$XB" | head -1)"
     echo "Started the xeRAbora client: $XB (its page: http://127.0.0.1:18280)"
   else
-    echo "The xeRAbora client was not found. Put xerabora-linux-$ARCH (2.5.0 or newer, from"
+    echo "The xeRAbora client was not found. Put xerabora-linux-$ARCH (2.5.0, from"
     echo "github.com/hacan359/xerabora/releases) into this folder"
     echo "(or start it yourself), sign in on its page http://127.0.0.1:18280, then run this again."
     exit 1

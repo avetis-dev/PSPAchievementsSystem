@@ -37,7 +37,7 @@ with the plugin on, and only with **Options → List All Devices** ticked.
 If WinUSB does not work for you, try **libusbK** in Zadig the same way.
 
 **"xerabora.exe was not found".**
-Put `xerabora.exe` (2.5.0 or newer) from the
+Put `xerabora.exe` (2.5.0) from the
 [xeRAbora releases](https://github.com/hacan359/xerabora/releases) next to
 `PSP for xeRAbora.exe` (or into Downloads) and start the app again.
 
@@ -60,7 +60,7 @@ If macOS offers to install them, accept, wait for the install, and start
 the app again. The details are in `mac/logs/setup.log`.
 
 **The xeRAbora client is not found (Mac).**
-Put `xerabora-macos` (2.5.0 or newer) from the
+Put `xerabora-macos` (2.5.0) from the
 [xeRAbora releases](https://github.com/hacan359/xerabora/releases) into the
 `mac` folder (or into Downloads) and start the app again.
 
@@ -124,6 +124,14 @@ Remove the lines with `PSPAchievementsNG.prx` or `PspAchievements.prx` from
   RetroAchievements can read it. The bridge log then says *Pointer chains
   lead where the plugin reads zeros ... (past the end of memory)*. Turn the
   option off for that game.
+
+## The PSP freezes or turns off when a banner shows (PS1 games)
+
+In PS1 games the plugin shows its own copy of the screen while a banner is
+up, so the banner does not blink. If a PS1 game freezes when a banner
+appears, put an empty `nocopy.txt` into `ms0:/SEPLUGINS/pspforxerabora/`:
+the plugin then draws the banner the usual way (it may blink), and please
+send `log.txt` to the developer.
 
 ## The banner blinks
 

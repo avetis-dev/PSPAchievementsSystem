@@ -70,8 +70,8 @@ not part of this release.
 - A USB cable for the PSP.
 - A Windows PC (tested: Windows 10), a Mac (tested: Intel MacBook Pro
   with macOS Tahoe) or a Linux PC (new in 1.2.0).
-- The **xeRAbora client 2.5.0 or newer** (older versions do not work with
-  this release): on Windows, `xerabora.exe` 2.5.0 is already in the zip.
+- The **xeRAbora client 2.5.0**, the version this release is tested with
+  (older ones do not work): on Windows, `xerabora.exe` 2.5.0 is already in the zip.
   On the Mac or Linux, get the client for your system from the
   [xeRAbora releases](https://github.com/hacan359/xerabora/releases).
 - A [RetroAchievements](https://retroachievements.org) account.
@@ -96,7 +96,7 @@ in Documents):
 
 On the Mac, also download `xerabora-macos` from the
 [xeRAbora releases](https://github.com/hacan359/xerabora/releases)
-(**2.5.0 or newer**; older versions do not work) and put it into the
+(version **2.5.0**, the one this release is tested with) and put it into the
 `mac` folder. On Linux, download `xerabora-linux-x86_64` (or
 `xerabora-linux-aarch64` on ARM) from the same page and put it into the
 `linux` folder.
@@ -184,8 +184,10 @@ profile and on the PSP screen. **Stop** turns everything off.
 
 - **No chime:** put an empty file named `nosound.txt` into
   `ms0:/SEPLUGINS/pspforxerabora/`.
-- **Newer xeRAbora client:** put the new `xerabora.exe` or
-  `xerabora-macos` into the `windows` or `mac` folder, over the old one.
+- **Newer xeRAbora client:** this release is tested with 2.5.0. A newer
+  client may work: put it into the `windows`, `mac` or `linux` folder over
+  the old one, and if something breaks, go back to 2.5.0. Each release of
+  this plugin names the client version it was tested with.
 - **Discord status:** while a game plays over the cable, your Discord
   status shows *Playing PSP for xeRAbora* with the game, your achievement
   count and the badge of your latest achievement (the Discord app must run
