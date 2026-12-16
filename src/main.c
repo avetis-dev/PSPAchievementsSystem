@@ -41,7 +41,7 @@
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.2.1"
+#define VERSION_STR "1.2.1-test2"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -728,7 +728,6 @@ static int s_own_kind;                  /* 1: user memory block */
 static int s_own_used;                  /* the memory the last copy used, for the log */
 static uint32_t s_own_size;             /* bytes of our screen copy */
 static char s_own_mem[160];             /* what was free, for the log */
-static uint32_t s_own_lists[2 * OWN_LIST_WORDS] __attribute__((aligned(64)));
 
 static uint32_t own_bytes(int fmt)
 {
@@ -737,7 +736,10 @@ static uint32_t own_bytes(int fmt)
 
 static int own_alloc(int fmt)
 {
-  uint32_t need = own_bytes(fmt) + 64, base;
+  /* the copy and, right after it, the two GPU lists: one block of the game's
+   * user memory, the layout of beta7, which PS1 games ran fine with (beta9
+   * moved the lists into the plugin's kernel memory; PS1 games crashed since) */
+  uint32_t need = own_bytes(fmt) + 2 * OWN_LIST_WORDS * 4 + 128, base;
 
   s_own_kind = 0;
   s_own_blk = sceKernelAllocPartitionMemory(2, "RAAgentScreen", PSP_SMEM_High, need, NULL);
@@ -751,12 +753,12 @@ static int own_alloc(int fmt)
   }
   base = (uint32_t)sceKernelGetBlockHeadAddr(s_own_blk);
   s_own_kind = s_own_used = 1;
-  s_own_size = need - 64;
+  s_own_size = own_bytes(fmt);
   s_own_err = 0;
   base = (base + 63) & ~63u;
   s_own_fb = (void*)base;
-  s_own_full = s_own_lists;
-  s_own_parts = s_own_lists + OWN_LIST_WORDS;
+  s_own_full = (uint32_t*)(base + s_own_size);
+  s_own_parts = s_own_full + OWN_LIST_WORDS;
   return 1;
 }
 
@@ -787,8 +789,7 @@ static void own_build(void* src, int bw, int fmt)
   p = ge_copy(p, s, d, bw, fmt, cx + cw, cy, 480 - cx - cw, ch);           /* right of it */
   p = ge_copy(p, s, d, bw, fmt, 0, cy + ch, 480, 272 - cy - ch);           /* below it */
   ge_end(p);
-  sceKernelDcacheWritebackInvalidateRange(s_own_lists, sizeof(s_own_lists));
-  sceKernelDcacheWritebackInvalidateRange(s_own_fb, s_own_size);
+  sceKernelDcacheWritebackInvalidateRange(s_own_fb, s_own_size + 2 * OWN_LIST_WORDS * 4);
 }
 
 /* our last GPU list is still queued or drawing */

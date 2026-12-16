@@ -1,0 +1,170 @@
+--- main.c.orig	2026-12-15 23:58:32.931743229 +0100
++++ main.c	2026-12-15 23:58:32.973939884 +0100
+@@ -75,7 +75,7 @@
+ 	.bMaxPacketSize = 64, 
+ 	.idVendor = 0, 
+ 	.idProduct = 0, 
+-	.bcdDevice = 0x100, 
++	.bcdDevice = 0x101,   /* PSP for xeRAbora: new revision, so Windows asks for the OS descriptor */ 
+ 	.iManufacturer = 0, 
+ 	.iProduct = 0, 
+ 	.iSerialNumber = 0,
+@@ -150,7 +150,7 @@
+ 	.bMaxPacketSize = 64, 
+ 	.idVendor = 0, 
+ 	.idProduct = 0, 
+-	.bcdDevice = 0x100, 
++	.bcdDevice = 0x101,   /* PSP for xeRAbora: new revision, so Windows asks for the OS descriptor */ 
+ 	.iManufacturer = 0, 
+ 	.iProduct = 0, 
+ 	.iSerialNumber = 0,
+@@ -232,13 +232,132 @@
+ 	0xFFFFFFFF, 0, 1,
+ };
+ 
++/* ---- PSP for xeRAbora: Microsoft OS descriptors (WCID), so Windows binds its
++ * built-in WinUSB driver to "PSP Type B" by itself: no Zadig, no driver
++ * install. Also logs every control request that reaches this driver to
++ * SEPLUGINS/pspforxerabora/usbreq.txt (experiment). */
++#define MS_VENDOR_CODE 0x50
++
++static const unsigned char g_ms_os_string[18] = {
++	0x12, 0x03, 'M', 0, 'S', 0, 'F', 0, 'T', 0, '1', 0, '0', 0, '0', 0, MS_VENDOR_CODE, 0
++};
++
++static const unsigned char g_ms_compat_id[40] = {
++	0x28, 0x00, 0x00, 0x00,       /* dwLength 40 */
++	0x00, 0x01,                   /* bcdVersion 1.00 */
++	0x04, 0x00,                   /* wIndex 4: extended compat ID */
++	0x01,                         /* bCount: one function */
++	0, 0, 0, 0, 0, 0, 0,          /* reserved */
++	0x00,                         /* bFirstInterfaceNumber */
++	0x01,                         /* reserved */
++	'W', 'I', 'N', 'U', 'S', 'B', 0, 0,   /* compatibleID */
++	0, 0, 0, 0, 0, 0, 0, 0,       /* subCompatibleID */
++	0, 0, 0, 0, 0, 0              /* reserved */
++};
++
++static unsigned char g_ms_props[142];
++static int g_ms_props_len;
++
++static void build_ms_props(void)
++{
++	static const char name[] = "DeviceInterfaceGUID";
++	static const char guid[] = "{8A6C9F2E-4D1B-4F3A-9C71-2B5E0D6A7F11}";
++	unsigned char *p = g_ms_props;
++	int i, nlen = (sizeof(name)) * 2, dlen = (sizeof(guid)) * 2;
++	int size = 4 + 4 + 2 + nlen + 4 + dlen;
++	int total = 10 + size;
++	p[0] = total & 0xFF; p[1] = total >> 8; p[2] = 0; p[3] = 0;   /* dwLength */
++	p[4] = 0x00; p[5] = 0x01;                                      /* bcdVersion */
++	p[6] = 0x05; p[7] = 0x00;                                      /* wIndex 5 */
++	p[8] = 0x01; p[9] = 0x00;                                      /* wCount */
++	p += 10;
++	p[0] = size & 0xFF; p[1] = size >> 8; p[2] = 0; p[3] = 0;     /* dwSize */
++	p[4] = 1; p[5] = 0; p[6] = 0; p[7] = 0;                       /* REG_SZ */
++	p[8] = nlen & 0xFF; p[9] = nlen >> 8;                         /* wPropertyNameLength */
++	p += 10;
++	for (i = 0; i < (int)sizeof(name); i++) { p[0] = name[i]; p[1] = 0; p += 2; }
++	p[0] = dlen & 0xFF; p[1] = dlen >> 8; p[2] = 0; p[3] = 0;     /* dwPropertyDataLength */
++	p += 4;
++	for (i = 0; i < (int)sizeof(guid); i++) { p[0] = guid[i]; p[1] = 0; p += 2; }
++	g_ms_props_len = total;
++}
++
++static struct UsbdDeviceReq g_ep0_req;
++static unsigned char g_ep0_buf[256] __attribute__((aligned(64)));
++
++static int ep0_done(struct UsbdDeviceReq *req, int arg2, int arg3)
++{
++	return 0;
++}
++
++static int ep0_send(const void *data, int len, int wlen)
++{
++	if (len > wlen)
++		len = wlen;
++	if (len > (int) sizeof(g_ep0_buf))
++		len = sizeof(g_ep0_buf);
++	memcpy(g_ep0_buf, data, len);
++	sceKernelDcacheWritebackRange(g_ep0_buf, sizeof(g_ep0_buf));
++	memset(&g_ep0_req, 0, sizeof(g_ep0_req));
++	g_ep0_req.endp = &endp[0];
++	g_ep0_req.data = g_ep0_buf;
++	g_ep0_req.size = len;
++	g_ep0_req.func = ep0_done;
++	return sceUsbbdReqSend(&g_ep0_req);
++}
++
++/* the request log: a ring the log thread writes to the memory stick */
++#define REQ_LOG 64
++static struct { unsigned char type, req; unsigned short value, index, length; int sent; } g_reqlog[REQ_LOG];
++static volatile unsigned int g_reqlog_head, g_reqlog_done;
++
++static int reqlog_thread(SceSize args, void *argp)
++{
++	static const char *paths[] = { "ms0:/SEPLUGINS/pspforxerabora/usbreq.txt", "ef0:/SEPLUGINS/pspforxerabora/usbreq.txt" };
++	char line[96];
++	for (;;) {
++		sceKernelDelayThread(1000 * 1000);
++		while (g_reqlog_done != g_reqlog_head) {
++			unsigned int i = g_reqlog_done % REQ_LOG;
++			int k, fd = -1;
++			sprintf(line, "type %02X req %02X value %04X index %04X length %04X sent %08X\r\n",
++				g_reqlog[i].type, g_reqlog[i].req, g_reqlog[i].value, g_reqlog[i].index,
++				g_reqlog[i].length, g_reqlog[i].sent);
++			for (k = 0; k < 2 && fd < 0; k++)
++				fd = sceIoOpen(paths[k], PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
++			if (fd >= 0) {
++				sceIoWrite(fd, line, strlen(line));
++				sceIoClose(fd);
++			}
++			g_reqlog_done++;
++		}
++	}
++	return 0;
++}
++
+ /* Device request */
+ int usb_request(int arg1, int arg2, struct DeviceRequest *req)
+ {
+-	DEBUG_PRINTF("func24 a1 %08X, a2 %08X, a3 %p\n", arg1, arg2, req);
+-	DEBUG_PRINTF("ReqType %d, Request %d, Value %x, Index %x, Length %x\n", 
+-			req->bmRequestType, req->bRequest, req->wValue, req->wIndex,
+-			req->wLength);
++	int sent = 0x7FFFFFFF;     /* not answered */
++	unsigned int i;
++
++	if (req->bmRequestType == 0x80 && req->bRequest == 6 && req->wValue == 0x03EE) {
++		sent = ep0_send(g_ms_os_string, sizeof(g_ms_os_string), req->wLength);
++	} else if ((req->bmRequestType & 0xE0) == 0xC0 && req->bRequest == MS_VENDOR_CODE) {
++		if (req->wIndex == 4)
++			sent = ep0_send(g_ms_compat_id, sizeof(g_ms_compat_id), req->wLength);
++		else if (req->wIndex == 5)
++			sent = ep0_send(g_ms_props, g_ms_props_len, req->wLength);
++	}
++
++	i = g_reqlog_head % REQ_LOG;
++	g_reqlog[i].type = req->bmRequestType;
++	g_reqlog[i].req = req->bRequest;
++	g_reqlog[i].value = req->wValue;
++	g_reqlog[i].index = req->wIndex;
++	g_reqlog[i].length = req->wLength;
++	g_reqlog[i].sent = sent;
++	g_reqlog_head++;
+ 	return 0;
+ }
+ 
+@@ -1296,6 +1415,12 @@
+ {
+ 	int ret;
+ 
++	build_ms_props();
++	{
++		SceUID th = sceKernelCreateThread("USBReqLog", reqlog_thread, 0x30, 0x1000, 0, NULL);
++		if (th >= 0)
++			sceKernelStartThread(th, 0, NULL);
++	}
+ 	ret = sceUsbbdRegister(&g_driver);
+ 	memset(g_async_chan, 0, sizeof(g_async_chan));
+ 	DEBUG_PRINTF("sceUsbbdRegister %08X\n", ret);
