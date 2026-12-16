@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: ["main", "v2", "ps1", "fix-121"]
+    branches: ["main", "v2", "ps1", "fix-122"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -62,9 +62,12 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --upgrade pyinstaller
-          python -m PyInstaller --noconfirm --onefile --windowed --name "PSP for xeRAbora" `
-            --icon win/app.ico --paths mac win/psp_for_xerabora.py
-          Copy-Item "dist/PSP for xeRAbora.exe" out/
+          # a folder (exe + _internal), not --onefile: a one-file exe unpacks itself
+          # into a temp folder at start, which antivirus heuristics often take
+          # for a trojan (issue #12); the version info names the program too
+          python -m PyInstaller --noconfirm --onedir --windowed --noupx --name "PSP for xeRAbora" `
+            --icon win/app.ico --version-file win/version_info.txt --paths mac win/psp_for_xerabora.py
+          Copy-Item -Recurse "dist/PSP for xeRAbora/*" out/
           Copy-Item win/app.ico out/
       - uses: actions/upload-artifact@v4
         with:

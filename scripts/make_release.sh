@@ -78,14 +78,15 @@ if [ -n "$WIN_DIR" ]; then
   NAME="PSP-for-xeRAbora-$VERSION-Windows"
   OUT="$ROOT/dist/$NAME"
   rm -rf "$OUT"
-  common "$OUT" "Windows" "3. Install the PSP's USB driver once with Zadig: start a game, pick
-   \"PSP Type B\" (Options > List All Devices), choose WinUSB, Install Driver.
-4. Start \"PSP for xeRAbora.exe\" in the windows folder. The xeRAbora
+  common "$OUT" "Windows" "3. Start \"PSP for xeRAbora.exe\" in the windows folder. The xeRAbora
    client (xerabora.exe 2.5.0) is included; a newer one from
-   github.com/hacan359/xerabora/releases can replace it."
+   github.com/hacan359/xerabora/releases can replace it.
+   Keep the _internal folder next to the exe: the app needs it.
+4. The USB driver sets itself up the first time a game runs with the cable
+   in (Windows says \"Setting up a device\"). No Zadig needed."
   mkdir -p "$OUT/windows"
-  for f in "PSP for xeRAbora.exe" usbhostfs_pc.exe cygwin1.dll app.ico; do
-    cp "$WIN_DIR/$f" "$OUT/windows/" || { echo "missing $WIN_DIR/$f"; exit 1; }
+  for f in "PSP for xeRAbora.exe" _internal usbhostfs_pc.exe cygwin1.dll app.ico; do
+    cp -R "$WIN_DIR/$f" "$OUT/windows/" || { echo "missing $WIN_DIR/$f"; exit 1; }
   done
   cp "$ROOT/win/bundled/xerabora.exe" "$OUT/windows/"
   cp "$ROOT/win/bundled/LICENSE-xeRAbora.txt" "$OUT/"
