@@ -78,7 +78,7 @@ not part of this release.
 
 ## Setup
 
-About ten minutes, once. Each step has a check, so you know it worked
+About five minutes, once. Each step has a check, so you know it worked
 before you go on. New to this on Windows?
 [docs/WINDOWS.md](docs/WINDOWS.md) walks through every click.
 
@@ -101,95 +101,89 @@ On the Mac, also download `xerabora-macos` from the
 `xerabora-linux-aarch64` on ARM) from the same page and put it into the
 `linux` folder.
 
-### 2. Put the plugin on the PSP
+### 2. Sign in to the xeRAbora client
 
-**The easy way (new in 1.2.1):** do step 3 first, start the app, put the
-PSP in USB mode (**Settings → USB Connection**) and press **Install on
-PSP** (on Linux: `bash linux/psp-for-xerabora.sh install`). It copies the
-plugin to the right folder and adds the lines to `PLUGINS.TXT` for you
-(a backup of the file is kept). Then eject the PSP safely, leave USB mode
-and restart the PSP.
-
-**By hand:**
-
-1. Connect the PSP with the USB cable and open **Settings → USB
-   Connection** on the PSP. The memory stick shows up on the computer.
-2. Copy the **`SEPLUGINS`** folder from the zip to the **root** of the
-   memory stick, next to the `PSP` folder (not inside it). If there is a
-   `SEPLUGINS` folder there already, merge them.
-3. Open `SEPLUGINS/PLUGINS.TXT` in the root of the memory stick in a text
-   editor (create it if it is not there) and add this line:
-   ```
-   game, ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx, on
-   ```
-   (`ms0:/` is the root of the memory stick.) If an older version of this
-   guide made you put the plugin in `PSP/SEPLUGINS/`, move the
-   `pspforxerabora` folder to `SEPLUGINS/` in the root.
-   Delete any line with `PSPAchievementsNG.prx` or `PspAchievements.prx`
-   from the old plugin.
-
-   For **PS1 games** (played as `EBOOT.PBP` in `PSP/GAME`), add a second line:
-   ```
-   pops, ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx, on
-   ```
-4. Leave USB mode and restart the PSP.
-
-**Check:** `SEPLUGINS/pspforxerabora/` in the root of the memory stick
-(that is `ms0:/SEPLUGINS/pspforxerabora/`) holds `pspforxerabora.prx`
-and `usbhostfs.prx`. After you start a game once, a `log.txt` appears
-next to them.
-
-### 3. Sign in to the xeRAbora client
-
-1. Start the client: `xerabora.exe` in the `windows` folder, or
-   `xerabora-macos` in the `mac` folder. Its page opens in the browser
-   (or open http://127.0.0.1:18280).
+1. Start the client: `xerabora.exe` in the `windows` folder,
+   `xerabora-macos` in the `mac` folder, or `xerabora-linux-x86_64` in the
+   `linux` folder. Its page opens in the browser (or open
+   http://127.0.0.1:18280).
 2. On its **SETTINGS** page, sign in with your
    [RetroAchievements](https://retroachievements.org) login.
 3. Close the client. From now on the app starts it for you.
 
 **Check:** the client's page shows your RetroAchievements name.
 
-### 4. Set up the computer
+### 3. Start the app
 
-**Windows:** nothing to install (new in 1.2.1). The first time a game
-runs with the plugin and the cable is in, Windows sets up its own WinUSB
-driver for the PSP by itself ("Setting up a device"), which takes a few
-seconds. No Zadig.
+- **Windows:** **`PSP for xeRAbora.exe`** in the `windows` folder. The
+  first time, Windows may say it protected your PC: press **More info →
+  Run anyway** (the app is new and not code-signed).
+- **Mac:** **`PSP for xeRAbora`** in the `mac` folder. The first start
+  takes a minute or two while it builds the USB link. If macOS offers to
+  install the Command Line Tools, accept, then start the app again.
+- **Linux:** in a terminal, `bash linux/psp-for-xerabora.sh`. You need
+  `python3`, a C compiler and `make`. The first start builds the USB link
+  and asks to install a udev rule with `sudo` so the PSP works without
+  root: say yes. The log shows in the terminal; Ctrl+C stops it.
 
-**Mac:** nothing to install by hand. The first start of the app takes a
-minute or two while it builds the USB link. If macOS offers to install
-the Command Line Tools, accept, then start the app again.
+### 4. Install the plugin on the PSP: one button
 
-**Linux:** you need `python3`, a C compiler and `make` (and, if you have
-it, your distribution's libusb-1.0 development package; otherwise a
-bundled copy is built). The first start of `linux/psp-for-xerabora.sh`
-builds the USB link and asks to install a udev rule with `sudo`, so the
-PSP works without root. Say yes, then unplug and plug in the PSP.
+1. Connect the PSP with the USB cable and open **Settings → USB
+   Connection** on the PSP.
+2. In the app, press **Install on PSP**, pick your PSP from the list and
+   press **Install** (on Linux, in a second terminal:
+   `bash linux/psp-for-xerabora.sh install`).
+   It copies the plugin to `SEPLUGINS/pspforxerabora/` in the root of the
+   memory stick and adds its lines to `SEPLUGINS/PLUGINS.TXT` (a backup of
+   the file is kept; lines of the old plugin are removed).
+3. Eject the PSP safely on the computer, leave USB mode and restart the PSP.
+
+**Check:** the app says *Installed*. On the memory stick,
+`SEPLUGINS/pspforxerabora/` holds `pspforxerabora.prx` and
+`usbhostfs.prx`.
+
+<details>
+<summary>Prefer to do it by hand?</summary>
+
+1. With the PSP in USB mode, copy the **`SEPLUGINS`** folder from the zip
+   to the **root** of the memory stick, next to the `PSP` folder (not
+   inside it). If there is a `SEPLUGINS` folder there already, merge them.
+2. Open `SEPLUGINS/PLUGINS.TXT` (create it if it is not there) and add:
+   ```
+   game, ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx, on
+   pops, ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx, on
+   ```
+   (`ms0:/` is the root of the memory stick; the `pops` line is for PS1
+   games.) Delete any line with `PSPAchievementsNG.prx` or
+   `PspAchievements.prx` from the old plugin. If an older version of this
+   guide made you put the plugin in `PSP/SEPLUGINS/`, move the
+   `pspforxerabora` folder to `SEPLUGINS/` in the root.
+3. Leave USB mode and restart the PSP.
+
+</details>
 
 ### 5. Play
 
-1. Start the app: **`PSP for xeRAbora.exe`** in the `windows` folder,
-   **`PSP for xeRAbora`** in the `mac` folder, or on Linux, in a terminal:
-   `bash linux/psp-for-xerabora.sh` (the log shows there; Ctrl+C stops it). The first time, Windows may
-   say it protected your PC: press **More info → Run anyway** (the app is
-   new and not code-signed).
-2. Plug in the PSP and start a game. The app finds the game, loads its
-   achievements and tells you *achievements are on*.
+1. With the app running, plug in the PSP and start a game.
+   - **Windows:** the first time, Windows sets up the PSP's USB driver by
+     itself ("Setting up a device"), which takes a few seconds. Nothing to
+     install, no Zadig.
+2. The app finds the game, loads its achievements and tells you
+   *achievements are on*.
 
 **Check:** press **Test notification** in the app's window (on Linux:
-`touch linux/logs/.test`). A test
-banner with a chime shows on the PSP. Achievements now unlock on your
-profile and on the PSP screen. **Stop** turns everything off.
+`touch linux/logs/.test`). A test banner with a chime shows on the PSP.
+Achievements now unlock on your profile and on the PSP screen. **Stop**
+turns everything off.
 
 ### Updating from an older version
 
-1. Replace `ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx` with the
-   new one and restart the PSP. Keep the rest of that folder: it holds
-   your offline recordings and saved sets.
-2. Replace the `windows` or `mac` folder with the new one. Your xeRAbora
-   sign-in is kept: the client stores it outside the folder. On the Mac,
-   move your `xerabora-macos` into the new `mac` folder.
+1. Replace the `windows`, `mac` or `linux` folder with the new one. Your
+   xeRAbora sign-in is kept: the client stores it outside the folder. On
+   the Mac and Linux, move your xeRAbora client into the new folder.
+2. Start the app, put the PSP in USB mode and press **Install on PSP**.
+   It replaces the plugin and keeps the rest of the folder (your offline
+   recordings and saved sets). Restart the PSP.
 
 ### Options
 
@@ -229,7 +223,7 @@ play and are deleted from the PSP once they reach the computer.
 ## PS1 games
 
 PS1 games run on the PSP's own PS1 emulator (POPS) as an `EBOOT.PBP` in
-`PSP/GAME/<folder>/`. With the `pops` line in `PLUGINS.TXT` (setup step 2)
+`PSP/GAME/<folder>/`. With the `pops` line in `PLUGINS.TXT` (Install on PSP adds it)
 they work like PSP games: online, offline and with the unlock banner.
 
 - The plugin waits for the game to start, so the computer sees the PSP

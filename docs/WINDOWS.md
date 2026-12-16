@@ -1,7 +1,7 @@
 # PSP for xeRAbora on Windows, step by step
 
 This page walks through the first setup on Windows from zero. It takes
-about fifteen minutes; after that, playing is one double-click.
+about five minutes; after that, playing is one double-click.
 
 You need: a PSP with custom firmware, its USB cable, a Windows 10 or 11
 PC and a [RetroAchievements](https://retroachievements.org) account.
@@ -22,26 +22,7 @@ The `windows` folder now holds `PSP for xeRAbora.exe`,
 `usbhostfs_pc.exe`, `cygwin1.dll`, `app.ico` and `xerabora.exe`. Keep them
 together.
 
-## 2. Put the plugin on the PSP
-
-1. Connect the PSP to the PC with the cable and open **Settings → USB
-   Connection** on the PSP. The memory stick shows up in Windows as a
-   drive.
-2. Copy the **`SEPLUGINS`** folder from the zip onto that drive, into its
-   root, next to the `PSP` folder (not inside it). If Windows asks to
-   merge it with a `SEPLUGINS` folder that is already there, say yes. You
-   now have `SEPLUGINS\pspforxerabora\` in the root of the drive, with
-   `pspforxerabora.prx` and `usbhostfs.prx` in it.
-3. Open `SEPLUGINS\PLUGINS.TXT` (in the root of the drive) in Notepad (create it if it is not
-   there) and add this line:
-   ```
-   game, ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx, on
-   ```
-   If the file has lines with `PSPAchievementsNG.prx` or
-   `PspAchievements.prx` from the old plugin, delete them.
-4. Save, leave USB mode on the PSP and restart it.
-
-## 3. Sign in to the xeRAbora client
+## 2. Sign in to the xeRAbora client
 
 1. Double-click `xerabora.exe`. Windows may ask whether to allow it
    through the firewall: you can allow it. The PSP talks to it inside your
@@ -51,20 +32,33 @@ together.
 3. Close the client window. From now on, PSP for xeRAbora starts it for
    you.
 
+## 3. Install the plugin on the PSP
+
+1. Double-click **`PSP for xeRAbora.exe`** in the `windows` folder. If
+   Windows says it protected your PC, press **More info → Run anyway**
+   (the app is new and not code-signed).
+2. Connect the PSP with the cable and open **Settings → USB Connection**
+   on the PSP. Its memory stick shows up in Windows as a drive.
+3. In the app, press **Install on PSP**. Your PSP is in the list (its
+   drive letter and size): pick it and press **Install**. The app copies
+   the plugin to `SEPLUGINS\pspforxerabora\` and adds its lines to
+   `SEPLUGINS\PLUGINS.TXT` (a backup `PLUGINS.TXT.bak` is kept, and lines
+   of the old plugin are removed).
+4. When it says *Installed*, eject the PSP in Windows (the USB icon by
+   the clock), leave USB mode on the PSP and restart the PSP.
+
 ## 4. The PSP's USB driver
 
-Nothing to do: since 1.2.1 the first time a game runs with the plugin and
-the cable is in, Windows sets up its own WinUSB driver for the PSP
-("Setting up a device"). If the app never finds the PSP, see
-[Troubleshooting](TROUBLESHOOTING.md).
+Nothing to do. The first time a game runs with the plugin and the cable
+is in, Windows sets up its own WinUSB driver for the PSP by itself
+("Setting up a device"), which takes a few seconds. If the app never finds
+the PSP, see [Troubleshooting](TROUBLESHOOTING.md).
 
 ## 5. Play
 
-1. Double-click **`PSP for xeRAbora.exe`**. The first time, Windows may
-   show a blue window saying it protected your PC: press **More info →
-   Run anyway**. The app is new and not code-signed, so Windows does not
-   know it yet.
-2. A small window opens. Connect the PSP and start a game.
+1. Double-click **`PSP for xeRAbora.exe`** (if it is not running yet).
+2. Connect the PSP and start a game. The first time, wait a few seconds
+   while Windows sets up the PSP's driver.
 3. When the game is found, the window says so. **Test notification**
    shows a banner on the PSP, so you can see that everything works.
 4. Play. Each achievement shows on the PSP and on your RetroAchievements
