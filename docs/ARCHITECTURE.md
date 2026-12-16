@@ -121,7 +121,7 @@ Every frame: `tag[4]` + `u32 length` (little-endian) + payload.
 - **Linux**: bridge and usbhostfs_pc build and run (the end-to-end tests run on Linux);
   not tried with a real PSP yet. Needs USB access rights for VID 054C / PID 01C9.
 - **Windows**: not yet. usbhostfs_pc needs libusb plus a WinUSB driver for the PSP
-  (Zadig); the bridge itself is plain Python.
+  (WinUSB, which Windows sets up by itself thanks to the Microsoft OS descriptors usbhostfs.prx answers since 1.2.1; Zadig before); the bridge itself is plain Python.
 
 ## If the bridge moves into the client
 

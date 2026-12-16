@@ -31,10 +31,14 @@ The app is new and not code-signed, so SmartScreen does not know it yet.
 Press **More info → Run anyway**.
 
 **The app runs but the PSP is never found.**
-The PSP needs its USB driver, once: see *Windows* in the
-[setup](../README.md#windows). Zadig lists the PSP only while a game runs
-with the plugin on, and only with **Options → List All Devices** ticked.
-If WinUSB does not work for you, try **libusbK** in Zadig the same way.
+Since 1.2.1 Windows installs the PSP's driver (WinUSB) by itself the first
+time a game runs with the plugin and the cable is in. In Device Manager
+the PSP then shows up as **PSP Type B** under *Universal Serial Bus
+devices*. If it shows up with a yellow sign under *Other devices*
+instead, install the driver by hand once with [Zadig](https://zadig.akeo.ie):
+start a game, turn on **Options → List All Devices**, pick **PSP Type B**,
+choose **WinUSB** and press **Install Driver**. A driver installed earlier
+with Zadig keeps working.
 
 **"xerabora.exe was not found".**
 Put `xerabora.exe` (2.5.0) from the
@@ -125,20 +129,16 @@ Remove the lines with `PSPAchievementsNG.prx` or `PspAchievements.prx` from
   lead where the plugin reads zeros ... (past the end of memory)*. Turn the
   option off for that game.
 
-## The PSP freezes or turns off when a banner shows (PS1 games)
-
-In PS1 games the plugin shows its own copy of the screen while a banner is
-up, so the banner does not blink. If a PS1 game freezes when a banner
-appears, put an empty `nocopy.txt` into `ms0:/SEPLUGINS/pspforxerabora/`:
-the plugin then draws the banner the usual way (it may blink), and please
-send `log.txt` to the developer.
-
 ## The banner blinks
 
 In most games the banner is drawn into each frame and stays steady. A few
 games redraw one screen buffer all the time instead of flipping between
-two. PS1 games are like that: there the plugin shows its own copy of the
-screen while the banner is up, so it stays steady. Among PSP games, GTA:
+two. PS1 games are like that, and GTA: Vice City Stories too. For PS1
+games there is an experimental fix: an empty `copy.txt` in
+`ms0:/SEPLUGINS/pspforxerabora/` makes the plugin show its own copy of the
+screen while the banner is up, so it stays steady, but in 1.2.1 it can
+still freeze some games (Spyro 2 after a few banners), so it is off by
+default. Among PSP games, GTA:
 Vice City Stories is like that and leaves no memory for such a copy, so
 the banner blinks there. The achievement still unlocks normally.
 

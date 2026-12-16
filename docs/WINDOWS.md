@@ -51,21 +51,12 @@ together.
 3. Close the client window. From now on, PSP for xeRAbora starts it for
    you.
 
-## 4. Install the PSP's USB driver (once)
+## 4. The PSP's USB driver
 
-Windows has no driver for the plugin's USB link, so the PSP needs one.
-You install it once with Zadig, a small free tool.
-
-1. Download Zadig from [zadig.akeo.ie](https://zadig.akeo.ie).
-2. Connect the PSP with the cable and **start a game**. The plugin only
-   appears on USB while a game runs.
-3. Start Zadig and turn on **Options → List All Devices**.
-4. In the list, pick **PSP Type B**. Take care not to pick another device
-   (a keyboard or a mouse, for example).
-5. Next to the green arrow, choose **WinUSB**, then press
-   **Install Driver** (or **Replace Driver**). Wait for it to finish.
-
-That is all. You do not need Zadig again on this PC.
+Nothing to do: since 1.2.1 the first time a game runs with the plugin and
+the cable is in, Windows sets up its own WinUSB driver for the PSP
+("Setting up a device"). If the app never finds the PSP, see
+[Troubleshooting](TROUBLESHOOTING.md).
 
 ## 5. Play
 

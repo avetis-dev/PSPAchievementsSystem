@@ -152,13 +152,10 @@ next to them.
 
 ### 4. Set up the computer
 
-**Windows:** install the PSP's USB driver, once.
-
-1. Download [Zadig](https://zadig.akeo.ie).
-2. Plug in the PSP and **start a game**: the plugin shows up on USB only
-   while a game runs.
-3. In Zadig, turn on **Options → List All Devices**, pick **PSP Type B**,
-   choose **WinUSB** and press **Install Driver**.
+**Windows:** nothing to install (new in 1.2.1). The first time a game
+runs with the plugin and the cable is in, Windows sets up its own WinUSB
+driver for the PSP by itself ("Setting up a device"), which takes a few
+seconds. No Zadig.
 
 **Mac:** nothing to install by hand. The first start of the app takes a
 minute or two while it builds the USB link. If macOS offers to install
@@ -241,6 +238,8 @@ they work like PSP games: online, offline and with the unlock banner.
   copy must be a version RetroAchievements supports, like any game.
 - No chime with PS1 games: the PS1 emulator does not load the sound
   driver the chime needs.
+- The banner blinks in PS1 games: the PS1 emulator redraws its screen all
+  the time. The achievement still unlocks normally.
 
 ## Tested games
 
@@ -252,7 +251,7 @@ they work like PSP games: online, offline and with the unlock banner.
 | Grand Theft Auto: Liberty City Stories | ULES00151 | Achievements, online and offline | avetis-dev |
 | Kingdom Hearts: Birth by Sleep -Final Mix- (English patch) | ULJM05775 | Achievements | igor ven |
 | Grand Theft Auto: Vice City Stories (Russian fan translation, RetroAchievements patch) | ULES00502 | Achievements, online and offline; the banner blinks in this game | avetis-dev |
-| Spyro 2: Ripto's Rage (PS1, Russian fan translation) | SCUS-94425 | Achievements, online and offline | avetis-dev |
+| Spyro 2: Ripto's Rage (PS1, Russian fan translation) | SCUS-94425 | Achievements, online and offline; the banner blinks | avetis-dev |
 
 Tried a game that is not here? Tell us on my Discord server,
 [PSP Achievement System](https://discord.gg/tntaqBRgf), and it goes on

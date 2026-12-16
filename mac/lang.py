@@ -134,10 +134,10 @@ STRINGS = {
         "ru": "Не найден xerabora.exe. Скачай его из выпусков xeRAbora и положи рядом с программой или в Загрузки, потом запусти программу снова.",
     },
     "win_driver_hint": {
-        "en": "PSP not found over USB? Install its driver once with Zadig: see \"Windows: the USB driver\" in the guide.",
-        "pt": "O PSP não aparece pelo USB? Instale o driver uma vez com o Zadig: veja \"Windows: the USB driver\" no guia.",
-        "es": "¿La PSP no aparece por USB? Instala su driver una vez con Zadig: mira \"Windows: the USB driver\" en la guía.",
-        "ru": "PSP не видна по USB? Один раз установи драйвер через Zadig: раздел «Windows: the USB driver» в инструкции.",
+        "en": "PSP not found over USB? Windows sets up its driver by itself the first time; if it does not, see \"The app runs but the PSP is never found\" in Troubleshooting.",
+        "pt": "O PSP não aparece pelo USB? O Windows instala o driver sozinho na primeira vez; se não instalar, veja \"The app runs but the PSP is never found\" no Troubleshooting.",
+        "es": "¿La PSP no aparece por USB? Windows instala su driver solo la primera vez; si no, mira \"The app runs but the PSP is never found\" en Troubleshooting.",
+        "ru": "PSP не видна по USB? Windows сама ставит драйвер при первом подключении; если нет, смотри «The app runs but the PSP is never found» в Troubleshooting.",
     },
     "win_usb_stopped": {
         "en": "The USB link stopped. Details: logs\\usbhostfs.log",

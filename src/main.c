@@ -41,7 +41,7 @@
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.2.1-test2"
+#define VERSION_STR "1.2.1"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -524,14 +524,17 @@ static void start_diag(void)
       fd = sceIoOpen("ef0:/SEPLUGINS/pspforxerabora/gpucard.txt", PSP_O_RDONLY, 0);
     if (fd >= 0)
       sceIoClose(fd);
-    s_gpu_tricks = s_ps1 || fd >= 0;
-    fd = sceIoOpen("ms0:/SEPLUGINS/pspforxerabora/nocopy.txt", PSP_O_RDONLY, 0);
+    s_gpu_tricks = fd >= 0;
+    /* 1.2.1: the screen copy for PS1 games is opt-in (copy.txt). It keeps the
+     * card steady, but PS1 games could still freeze with it (Spyro 2 after a
+     * few cards, FF VII); without it the card blinks but nothing freezes. */
+    fd = sceIoOpen("ms0:/SEPLUGINS/pspforxerabora/copy.txt", PSP_O_RDONLY, 0);
     if (fd < 0)
-      fd = sceIoOpen("ef0:/SEPLUGINS/pspforxerabora/nocopy.txt", PSP_O_RDONLY, 0);
+      fd = sceIoOpen("ef0:/SEPLUGINS/pspforxerabora/copy.txt", PSP_O_RDONLY, 0);
     if (fd >= 0) {
       sceIoClose(fd);
-      s_gpu_tricks = 0;
-      log_str("display: nocopy.txt: no screen copy, the card is drawn the usual way\r\n");
+      if (s_ps1)
+        s_gpu_tricks = 1;
     }
   }
   if (s_gpu_tricks) {
