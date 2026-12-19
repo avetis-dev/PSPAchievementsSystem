@@ -494,6 +494,7 @@ class Bridge:
         self.count = 0
         self.snap_bytes = 0
         self.streaming = False
+        self.prime_next = False   # the first live frame starts the client afresh (see prime_client)
         self.last_rai = 0
         self.stats = dict(snaps=0, bytes=0, gaps=0, gaps_s=0, last_seq=None, read_us=0, skipped=0, unlocks=0)
         self.wl_waiting = None    # pending WLAK/WLOK/WLER from the PSP
@@ -703,9 +704,31 @@ class Bridge:
                     f" n={self.count:04d} vb={len(part):04d} pt={pt} np={np_} id={ident} ")
             self.client.send(head.encode("ascii") + part)
 
+    def prime_client(self, seq, values):
+        """Starts the client afresh on the first frame of a new stream (a recording or live play).
+
+        The client's reset (RAP1) clears hit counts but not the previous value it keeps for
+        every address. So the first frame of a new stream was compared with the last frame of
+        the one before: in Gran Turismo the jump from a recording's last frame to the live menu
+        unlocked 102 achievements that were never earned (#9). Here the client sees one frame of
+        the new stream between two resets: the first reset makes every achievement wait (a
+        waiting one cannot unlock), the frame sets each previous value to the new stream's, and
+        the second reset drops whatever that frame counted. Then the stream starts as usual."""
+        hello = f"RAP1 {self.client.my_ip} {self.client.my_port}"
+        self.client.send(hello)
+        time.sleep(0.05)
+        self.send_ra15(seq, 0, 0, values)
+        time.sleep(0.1)
+        self.client.send(hello)
+        time.sleep(0.05)
+
     def on_snap(self, p):
         seq, read_us, skipped, nbytes = struct.unpack_from("<4I", p)
         values = p[16:16 + nbytes]
+        if self.prime_next:
+            self.prime_next = False
+            self.prime_client(seq, values)
+            log("Fresh start for the client: values left from before do not count as changes.")
         st = self.stats
         if st["last_seq"] is not None and seq > st["last_seq"] + 1:
             st["gaps"] += seq - st["last_seq"] - 1
@@ -933,6 +956,9 @@ class Bridge:
         unlocks_before = self.stats["unlocks"]
         total = sum(1 for _ in frames())
         log(f"▶️  Replaying {total} frames (~{total / 60 / 60:.1f} min of play) at x{REPLAY_SPEED}...")
+        for vc, vals in frames():  # a fresh start: the last stream's values must not count (#9)
+            self.prime_client(vc, vals)
+            break
         sent, t0, last_rai = 0, time.time(), 0
         per_batch = 20
         for vc, vals in frames():
@@ -1004,6 +1030,7 @@ class Bridge:
             log(f"Sending the watch list to the PSP: {len(entries)} addresses, {len(nodes)} pointer chains...")
             if self.send_list_to_psp(entries, nbytes, nodes):
                 self.loaded_hash = self.game["hash"]
+                self.prime_next = True
                 self.streaming = True
                 log("▶️  Game memory is flowing to xeRAbora. Play! Unlocks show up here.")
                 n = refresh_cache()

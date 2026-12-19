@@ -28,6 +28,11 @@ endif
 RCHEEVOS ?= ../rcheevos
 .PHONY: test
 test:
+	gcc -O1 -w -I $(RC)/include -I $(RC)/src test/sim_prime.c \
+	  $(RC)/src/rcheevos/alloc.c $(RC)/src/rcheevos/condition.c $(RC)/src/rcheevos/condset.c \
+	  $(RC)/src/rcheevos/memref.c $(RC)/src/rcheevos/operand.c $(RC)/src/rcheevos/trigger.c \
+	  $(RC)/src/rcheevos/value.c $(RC)/src/rc_util.c -lm -o sim_prime
+	./sim_prime
 	gcc -O1 -Wall -I src -I $(RC)/include -I $(RC)/src test/test_offline_ach.c src/offline_ach.c \
 	  $(RC)/src/rcheevos/alloc.c $(RC)/src/rcheevos/condition.c $(RC)/src/rcheevos/condset.c \
 	  $(RC)/src/rcheevos/memref.c $(RC)/src/rcheevos/operand.c $(RC)/src/rcheevos/trigger.c \
