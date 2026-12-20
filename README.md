@@ -65,7 +65,8 @@ not part of this release.
 
 ## What you need
 
-- A PSP with custom firmware (tested: PSP-3000 with ARK-5).
+- A PSP with custom firmware (tested: PSP-3000 with ARK-5). The PSP Go works
+  too, with the plugin set up by hand: see [PSP Go](#psp-go) below.
 - Your games as `.iso`, `.cso` or the original UMD.
 - A USB cable for the PSP.
 - A Windows PC (tested: Windows 10), a Mac (tested: Intel MacBook Pro
@@ -161,6 +162,26 @@ On the Mac, also download `xerabora-macos` from the
 3. Leave USB mode and restart the PSP.
 
 </details>
+
+#### PSP Go
+
+The PSP Go keeps its games in internal storage, which the PSP calls `ef0:`
+instead of `ms0:`. The **Install on PSP** button writes `ms0:` for now, so on
+a PSP Go set the plugin up by hand:
+
+1. With the PSP Go in USB mode, copy the **`SEPLUGINS`** folder from the zip
+   to the root of the internal storage.
+2. In `SEPLUGINS/PLUGINS.TXT`, write `ef0:` where the lines above say `ms0:`:
+   ```
+   game, ef0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx, on
+   pops, ef0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx, on
+   ```
+3. Leave USB mode and restart the PSP.
+
+A tester confirmed live and offline play on a PSP Go with ARK-5 and no
+memory stick. Not tested yet: PS1 games on the PSP Go. One known problem:
+in Star Ocean, skipping a video while playing offline froze the game once.
+The PSP log is in `ef0:/SEPLUGINS/pspforxerabora/log.txt`.
 
 ### 5. Play
 

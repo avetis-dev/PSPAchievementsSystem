@@ -10,7 +10,7 @@ what happened instead of guessing.
   **Log** button in the app's window opens it. `xerabora.log` and
   `usbhostfs.log` sit next to it.
 - **On the PSP:** `ms0:/SEPLUGINS/pspforxerabora/log.txt`. Connect the PSP
-  over USB to copy it.
+  over USB to copy it. On a PSP Go it is in `ef0:` (internal storage).
 
 Please also say which PSP and custom firmware you have, the game and its
 serial (for example ULUS10285), and the version of PSP for xeRAbora and of
