@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "offline_ach.h"
+#include "mem_load.h"
 
 #define MEM_BASE 0x00800000u
 #define MEM_SIZE 0x00800000u
@@ -18,14 +19,13 @@ void* offach_alloc(uint32_t size) { return malloc(size); }
 void offach_free(void* p) { free(p); }
 
 /* the same rule as the plugin: an address with bit 27 is a PSP address */
-int agent_mem_read(uint32_t a, uint8_t* dst, uint32_t n)
+uint32_t agent_mem_peek(uint32_t a, uint32_t n)
 {
   if (a & 0x08000000u)
     a = (a & 0x3FFFFFFFu) - 0x08000000u;
   if (a < MEM_BASE || a + n > MEM_BASE + MEM_SIZE)
     return 0;
-  memcpy(dst, s_mem + (a - MEM_BASE), n);
-  return 1;
+  return mem_load(s_mem + (a - MEM_BASE), n);
 }
 
 static void on_unlock(const offach_info* i)

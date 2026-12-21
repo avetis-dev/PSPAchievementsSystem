@@ -24,16 +24,8 @@ static uint32_t rd16(const uint8_t* p) { return p[0] | p[1] << 8; }
 /* rcheevos asks for memory by RA address; little-endian, as on the PSP */
 static uint32_t peek(uint32_t address, uint32_t num_bytes, void* ud)
 {
-  uint8_t b[4];
   (void)ud;
-  if (num_bytes == 0 || num_bytes > 4 || !agent_mem_read(address, b, num_bytes))
-    return 0;
-  switch (num_bytes) {
-    case 1: return b[0];
-    case 2: return b[0] | b[1] << 8;
-    case 3: return b[0] | b[1] << 8 | b[2] << 16;
-    default: return rd32(b);
-  }
+  return num_bytes == 0 || num_bytes > 4 ? 0 : agent_mem_peek(address, num_bytes);
 }
 
 static int skipped(uint32_t id, const uint32_t* skip, int n)

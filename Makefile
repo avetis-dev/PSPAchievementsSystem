@@ -18,6 +18,9 @@ LIBDIR =
 LIBS = -lm -lgcc -lpsprtc -lpspsystemctrl_kernel -lpsploadcore_kernel_660 -lpspmodulemgr_kernel_660 -lpspsysmem_kernel_660 -lpspusb -lpspdisplay -lpspinit_kernel_660 -lpspsysclib_kernel_660 -lpspthreadman_kernel_660 -lpspkernel -lgcc
 LDFLAGS = -nostartfiles
 
+# these run for every rule on every frame of offline play: speed before size
+src/offline_ach.o $(RC)/src/rcheevos/%.o: CFLAGS += -O2
+
 # The PC test needs no PSP toolchain
 ifneq ($(MAKECMDGOALS),test)
 PSPSDK = $(shell psp-config --pspsdk-path)
@@ -33,6 +36,9 @@ test:
 	  $(RC)/src/rcheevos/memref.c $(RC)/src/rcheevos/operand.c $(RC)/src/rcheevos/trigger.c \
 	  $(RC)/src/rcheevos/value.c $(RC)/src/rc_util.c -lm -o sim_prime
 	./sim_prime
+	gcc -g -fsanitize=address,undefined -DNOTICE_HOST -I test/host -I src test/test_notice.c src/notice.c src/font_data.c \
+	  -o test_notice && ./test_notice
+	python3 test/test_bridge.py
 	gcc -O1 -Wall -I src -I $(RC)/include -I $(RC)/src test/test_offline_ach.c src/offline_ach.c \
 	  $(RC)/src/rcheevos/alloc.c $(RC)/src/rcheevos/condition.c $(RC)/src/rcheevos/condset.c \
 	  $(RC)/src/rcheevos/memref.c $(RC)/src/rcheevos/operand.c $(RC)/src/rcheevos/trigger.c \

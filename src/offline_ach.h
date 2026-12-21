@@ -61,7 +61,8 @@ int offach_active(void);
 /* Frees everything offach_load took. */
 void offach_unload(void);
 
-/* Supplied by the platform: reads memory at an RA address (as agent_mem_read). */
-int agent_mem_read(uint32_t ra_addr, uint8_t* dst, uint32_t n);
+/* Supplied by the platform: the 1..4 byte little-endian value at an RA address,
+ * 0 outside readable memory. Called thousands of times a frame: keep it fast. */
+uint32_t agent_mem_peek(uint32_t ra_addr, uint32_t n);
 
 #endif /* OFFLINE_ACH_H */

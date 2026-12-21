@@ -215,10 +215,42 @@ def resize_rgb(w, h, rgb, size):
     return bytes(out)
 
 
+def badge_cache_path(badge_name):
+    """Where a badge is kept on this computer, or None for an odd name."""
+    name = str(badge_name)
+    if not name.replace("_", "").isalnum() or not name.isascii():
+        return None
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(RECORDINGS_DIR))), "badges", name + ".rgb")
+
+
 def badge_pixels(badge_name):
-    """Downloads the badge and makes it 48x48 RGB888 (plain Python, any OS)."""
+    """The badge as 48x48 RGB888: from this computer if it was fetched before (a set
+    has up to a few hundred, and every game start needs them all), else downloaded."""
     if not badge_name:
         return None
+    cache = badge_cache_path(badge_name)
+    try:
+        with open(cache or "", "rb") as f:
+            rgb = f.read()
+        if len(rgb) == BADGE_SIZE * BADGE_SIZE * 3:
+            return rgb
+    except OSError:
+        pass
+    rgb = download_badge(badge_name)
+    if rgb is not None and cache:
+        try:
+            os.makedirs(os.path.dirname(cache), exist_ok=True)
+            part = f"{cache}.{threading.get_ident()}.part"
+            with open(part, "wb") as f:
+                f.write(rgb)
+            os.replace(part, cache)
+        except OSError:
+            pass
+    return rgb
+
+
+def download_badge(badge_name):
+    """Downloads the badge and makes it 48x48 RGB888 (plain Python, any OS)."""
     try:
         req = urllib.request.Request(BADGE_URL.format(badge_name), headers={"User-Agent": "PSP-for-xeRAbora-bridge/1.0"})
         with urllib.request.urlopen(req, timeout=4) as r:
@@ -481,6 +513,12 @@ def read_recording(path):
 
 
 # ---------------------------------------------------------------- bridge
+
+# One replay at a time, whichever connection started it. When the PSP goes away and
+# comes back during a replay, serve() makes a new Bridge: two replays at once would mix
+# their frames in the client, and the jumps between them look like unlocks.
+REPLAY_LOCK = threading.Lock()
+
 
 class Bridge:
     def __init__(self, usb, client):
@@ -901,6 +939,10 @@ class Bridge:
 
     # ---- offline recordings: replay them into the client before the live game
     def replay_pending(self):
+        with REPLAY_LOCK:
+            self._replay_pending()
+
+    def _replay_pending(self):
         folder = RECORDINGS_DIR
         if not folder or not os.path.isdir(folder):
             return
@@ -912,6 +954,8 @@ class Bridge:
         notify(APP, tr("sync_start", n=len(files)))
         try:
             for name in files:
+                if not self.usb.alive:
+                    return          # the PSP is gone: the rest waits for the next connection
                 self.replay_one(os.path.join(folder, name))
         finally:
             self.game = live_game
@@ -965,6 +1009,9 @@ class Bridge:
             self.send_ra15(vc, 0, 0, vals)
             sent += 1
             if sent % per_batch == 0:
+                if not self.usb.alive:
+                    log(f"⏸️  {name}: the PSP disconnected during the sync. It starts over at the next connection.")
+                    return
                 # pace to 60 * REPLAY_SPEED frames per second; let unlock notices through
                 target = t0 + sent / (60.0 * REPLAY_SPEED)
                 delay = target - time.time()

@@ -1,0 +1,139 @@
+"""PC tests of the bridge and the installer: python3 test/test_bridge.py"""
+import os
+import queue
+import shutil
+import struct
+import sys
+import tempfile
+import threading
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "mac"))
+import psp_install          # noqa: E402
+import ra_bridge as rb      # noqa: E402
+
+rb.log = lambda m: None
+rb.notify = lambda *a, **k: None
+rb.ding = lambda: None
+rb.refresh_cache = lambda: 0
+rb.DISCORD_ON = False
+
+ENTRY = (4 << 28) | 0x00900000
+WATCH = struct.pack("<4I", rb.RA_WATCH_MAGIC, 1, 1, 4) + struct.pack("<I", ENTRY)
+
+
+def recording(frames):
+    h = bytearray(rb.REC_HEADER)
+    struct.pack_into("<2I", h, 0, rb.REC_MAGIC, 1)
+    h[8:40] = b"a" * 32
+    h[44:53] = b"UCES01245"
+    struct.pack_into("<4I", h, 60, 4, 1, 4, 0)
+    struct.pack_into("<H", h, 76, 2026)
+    return bytes(h) + struct.pack("<I", ENTRY) + b"".join(
+        b"\x01" + struct.pack("<H", 1) + struct.pack("<I", i) for i in range(frames))
+
+
+class FakeClient:
+    my_ip, my_port = "127.0.0.1", 1
+
+    def __init__(self, who, seen):
+        self.who, self.seen, self.packets = who, seen, queue.Queue()
+
+    def send(self, p):
+        if isinstance(p, bytes) and p.startswith(b"RA15"):
+            self.seen.append((time.time(), self.who))
+
+
+class FakeUsb:
+    alive = True
+
+    def send(self, *a):
+        pass
+
+
+def make_bridge(who, seen):
+    usb = FakeUsb()
+    b = rb.Bridge(usb, FakeClient(who, seen))
+    b.identify = lambda: WATCH if usb.alive else None
+    b.send_list_to_psp = lambda *a: False
+    b.game = dict(agent="x", serial="UCES01245", hash="a" * 32, title="GT")
+    return usb, b
+
+
+def test_reconnect_during_replay():
+    """The PSP drops off during a sync and comes back: one replay at a time, whole, once."""
+    d = tempfile.mkdtemp()
+    try:
+        rb.RECORDINGS_DIR = os.path.join(d, "host0", "recordings")
+        os.makedirs(rb.RECORDINGS_DIR)
+        with open(os.path.join(rb.RECORDINGS_DIR, "x.rec"), "wb") as f:
+            f.write(recording(1500))
+        seen = []
+        usb1, b1 = make_bridge("first", seen)
+        b1.start_game()
+        time.sleep(1.0)
+        usb1.alive = False
+        usb2, b2 = make_bridge("second", seen)
+        b2.start_game()
+        end = time.time() + 20
+        while b2.busy and time.time() < end:
+            time.sleep(0.05)
+        first2 = next(i for i, (_, w) in enumerate(seen) if w == "second")
+        assert all(w == "second" for _, w in seen[first2:]), "two replays mixed their frames"
+        assert len(seen) - first2 == 1501, len(seen) - first2        # the priming frame + all of them
+        assert os.listdir(os.path.join(rb.RECORDINGS_DIR, "done")) == ["x.rec"]
+    finally:
+        shutil.rmtree(d)
+
+
+def test_badge_cache():
+    d = tempfile.mkdtemp()
+    try:
+        rb.RECORDINGS_DIR = os.path.join(d, "host0", "recordings")
+        calls = []
+        real = rb.download_badge
+        rb.download_badge = lambda n: calls.append(n) or (b"\x07" * (48 * 48 * 3) if n != "none" else None)
+        try:
+            assert rb.badge_pixels("123") == rb.badge_pixels("123") and calls == ["123"]
+            assert rb.badge_pixels("none") is None and rb.badge_pixels("none") is None
+            assert calls == ["123", "none", "none"]                  # a failed download is tried again
+            rb.badge_pixels("../../x")
+            assert rb.badge_cache_path("../../x") is None and os.listdir(d) == ["badges"]
+        finally:
+            rb.download_badge = real
+    finally:
+        shutil.rmtree(d)
+
+
+def test_installer_keeps_other_lines():
+    d = tempfile.mkdtemp()
+    try:
+        files = []
+        for n in psp_install.FILES:
+            files.append(os.path.join(d, n))
+            with open(files[-1], "wb") as f:
+                f.write(b"prx")
+        stick = os.path.join(d, "stick")
+        os.makedirs(os.path.join(stick, "SEPLUGINS"))
+        txt = os.path.join(stick, "SEPLUGINS", "PLUGINS.TXT")
+        other = "vsh, ms0:/SEPLUGINS/caf\xe9\x85.prx, on".encode("latin-1")      # not UTF-8
+        with open(txt, "wb") as f:
+            f.write(other + b"\r\ngame, ms0:/x/PSPAchievementsNG.prx, on\r\n")
+        for _ in range(2):                                                    # twice: nothing doubles
+            ok, report = psp_install.install(stick, files)
+            assert ok, report
+        with open(txt, "rb") as f:
+            lines = f.read().split(b"\r\n")
+        assert lines[0] == other, lines
+        assert len(lines) == 4 and b"NG" not in b"".join(lines), lines
+        assert not os.path.exists(txt + ".new")
+    finally:
+        shutil.rmtree(d)
+
+
+if __name__ == "__main__":
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("  OK   ", name)
