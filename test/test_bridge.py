@@ -132,6 +132,39 @@ def test_installer_keeps_other_lines():
         shutil.rmtree(d)
 
 
+def test_install_saves_recordings():
+    """Unsynced play is copied to the computer, stays on the PSP, and syncs only once."""
+    d = tempfile.mkdtemp()
+    try:
+        files = []
+        for n in psp_install.FILES:
+            files.append(os.path.join(d, n))
+            open(files[-1], "wb").close()
+        rec = os.path.join(d, "stick", "SEPLUGINS", "pspforxerabora", "rec")
+        os.makedirs(rec)
+        for n in ("x.rec", "old.sent"):
+            with open(os.path.join(rec, n), "wb") as f:
+                f.write(recording(60))
+        pc = rb.RECORDINGS_DIR = os.path.join(d, "host0", "recordings")
+        ok, report = psp_install.install(os.path.join(d, "stick"), files, pc)
+        assert ok and any("1 recording" in r for r in report), report
+        assert os.listdir(pc) == ["x.rec"] and sorted(os.listdir(rec)) == ["old.sent", "x.rec"]
+        seen = []
+        _, b = make_bridge("a", seen)
+        b.replay_pending()
+        n = len(seen)
+        assert n == 61
+        shutil.copy(os.path.join(rec, "x.rec"), pc)          # now the PSP sends the same one
+        b.replay_pending()
+        assert len(seen) == n and os.listdir(pc) == ["done"]
+        with open(os.path.join(pc, "x.rec"), "wb") as f:     # same name, other play: synced
+            f.write(recording(30))
+        b.replay_pending()
+        assert len(seen) == n + 31
+    finally:
+        shutil.rmtree(d)
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

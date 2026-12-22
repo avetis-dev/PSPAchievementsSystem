@@ -191,7 +191,30 @@ def _edit_simple_txt(path, report):
     report.append(f"{os.path.basename(path)}: line added.")
 
 
-def install(root, files=None):
+def save_recordings(plugin_dir, report, dest=None):
+    """Copies offline play that is not synced yet from the memory stick to this computer
+    (host0/recordings: the bridge syncs it when the next game starts). The PSP keeps its own."""
+    dest = dest or os.path.join(HERE, "host0", "recordings")
+    folder = _child(plugin_dir, "rec")
+    try:
+        names = [n for n in os.listdir(folder) if n.lower().endswith(".rec")]
+    except OSError:
+        return
+    saved = 0
+    for n in sorted(names):
+        try:
+            os.makedirs(dest, exist_ok=True)
+            part = os.path.join(dest, n + ".part")
+            shutil.copyfile(os.path.join(folder, n), part)
+            os.replace(part, os.path.join(dest, n))
+            saved += 1
+        except OSError as e:
+            report.append(f"Could not copy the offline recording {n} ({e}). It is still on the PSP.")
+    if saved:
+        report.append(f"Offline play not synced yet: {saved} recording(s) copied to this computer. They sync when you start a game with the cable.")
+
+
+def install(root, files=None, recordings=None):
     """Install on the memory stick at root. Returns (ok, list of report lines)."""
     report = []
     files = files or plugin_files()
@@ -204,6 +227,7 @@ def install(root, files=None):
         sep = _child(root, "SEPLUGINS")
         dest = _child(sep, "pspforxerabora")
         os.makedirs(dest, exist_ok=True)
+        save_recordings(dest, report, recordings)
         for src in sources:
             shutil.copyfile(src, os.path.join(dest, os.path.basename(src)))
         report.append(f"Copied pspforxerabora.prx and usbhostfs.prx to {dest}.")

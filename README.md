@@ -202,9 +202,12 @@ turns everything off.
 1. Replace the `windows`, `mac` or `linux` folder with the new one. Your
    xeRAbora sign-in is kept: the client stores it outside the folder. On
    the Mac and Linux, move your xeRAbora client into the new folder.
+   If a sync was interrupted, move the `host0` folder over too.
 2. Start the app, put the PSP in USB mode and press **Install on PSP**.
    It replaces the plugin and keeps the rest of the folder (your offline
-   recordings and saved sets). Restart the PSP.
+   recordings and saved sets), and copies recordings that are not synced
+   yet to the computer. Never delete the folder on the PSP to update.
+   Restart the PSP.
 
 ### Options
 
@@ -239,7 +242,11 @@ Good to know: the banner on the go comes from the PSP itself; the real
 unlock still happens at the sync, so that is the date on your profile.
 For the banner, the PSP keeps the game's achievement set on the memory
 stick: it gets it each time you play the game plugged in. Recordings take a few megabytes per hour of
-play and are deleted from the PSP once they reach the computer.
+play. After the sync the computer keeps them in `host0/recordings/done`
+(next to the app), and the PSP keeps its last 20 as `rec/*.sent`.
+
+> **Don't delete the `pspforxerabora` folder on the PSP before a sync.**
+> Achievements you earned offline are in its `rec` folder until then.
 
 ## PS1 games
 

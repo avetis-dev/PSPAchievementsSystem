@@ -942,11 +942,25 @@ class Bridge:
         with REPLAY_LOCK:
             self._replay_pending()
 
+    def _drop_synced(self, folder, name):
+        """True (and the file is gone) when this very recording was synced before: "Install on
+        PSP" copies recordings to the computer, and the PSP sends the same ones later."""
+        path = os.path.join(folder, name)
+        try:
+            with open(path, "rb") as a, open(os.path.join(folder, "done", name), "rb") as b:
+                if a.read() != b.read():
+                    return False
+            os.remove(path)
+        except OSError:
+            return False
+        log(f"{name}: already synced, skipped.")
+        return True
+
     def _replay_pending(self):
         folder = RECORDINGS_DIR
         if not folder or not os.path.isdir(folder):
             return
-        files = sorted(f for f in os.listdir(folder) if f.endswith(".rec"))
+        files = sorted(f for f in os.listdir(folder) if f.endswith(".rec") and not self._drop_synced(folder, f))
         if not files:
             return
         live_game = self.game

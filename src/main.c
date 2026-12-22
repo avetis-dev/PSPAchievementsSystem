@@ -1849,7 +1849,54 @@ static int record_offline(SceUID thid)
   return 1;
 }
 
-/* Copies every recording to the Mac (host0:/recordings/), then deletes it here. */
+/* Sent recordings stay here as "<name>.sent", in case the computer loses its copy.
+ * Only the last few: the oldest names go first. */
+#define SENT_KEEP 20
+
+static void keep_sent(const char* src)
+{
+  char dst[192];
+  sprintf(dst, "%s", src);
+  strcpy(dst + strlen(dst) - 4, ".sent");
+  sceIoRemove(dst);
+  if (sceIoRename(src, dst) < 0)
+    sceIoRemove(src);               /* it must not be sent again every time */
+}
+
+static void prune_sent(void)
+{
+  char path[192], oldest[128];
+  SceIoDirent e;
+  int count, rounds;
+  for (rounds = 0; rounds < 8; rounds++) {
+    SceUID dir;
+    sprintf(path, "%s/rec", s_dir);
+    dir = sceIoDopen(path);
+    if (dir < 0)
+      return;
+    count = 0;
+    oldest[0] = 0;
+    memset(&e, 0, sizeof(e));
+    while (sceIoDread(dir, &e) > 0) {
+      int n = (int)strlen(e.d_name);
+      if (n > 5 && n < (int)sizeof(oldest) && strcmp(e.d_name + n - 5, ".sent") == 0) {
+        /* "<hash8>_<date>-<time>": compare from the date on */
+        count++;
+        if (!oldest[0] || (n > 9 && strcmp(e.d_name + 9, oldest + 9) < 0))
+          strcpy(oldest, e.d_name);
+      }
+      memset(&e, 0, sizeof(e));
+    }
+    sceIoDclose(dir);
+    if (count <= SENT_KEEP)
+      return;
+    sprintf(path, "%s/rec/%s", s_dir, oldest);
+    if (sceIoRemove(path) < 0)
+      return;
+  }
+}
+
+/* Copies every recording to the Mac (host0:/recordings/) and keeps it here as sent. */
 static void upload_recordings(void)
 {
   SceUID dir;
@@ -1904,7 +1951,7 @@ static void upload_recordings(void)
     if (in >= 0) sceIoClose(in);
     if (out >= 0) sceIoClose(out);
     if (ok && sceIoRename(part, dst) >= 0) {
-      sceIoRemove(src);
+      keep_sent(src);
       sent++;
       log_line("uploaded to the Mac: ", e.d_name);
     } else {
@@ -1914,6 +1961,8 @@ static void upload_recordings(void)
   }
   sceIoDclose(dir);
   rec_free(buf);
+  if (sent)
+    prune_sent();
   log_flush();
   if (sent)
     notice_push_info("RETROACHIEVEMENTS - SYNC", "Offline play sent to your Mac",
