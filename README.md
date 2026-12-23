@@ -178,9 +178,14 @@ a PSP Go set the plugin up by hand:
    ```
 3. Leave USB mode and restart the PSP.
 
-A tester confirmed live and offline play on a PSP Go with ARK-5 and no
-memory stick. Not tested yet: PS1 games on the PSP Go. One known problem:
-in Star Ocean, skipping a video while playing offline froze the game once.
+**Turn Bluetooth off** (Settings → Bluetooth Device Settings) before you
+start a game. A tester got a black screen in PSP games with Bluetooth on;
+with it off the games started. We are looking into it.
+
+Testers confirmed on a PSP Go with ARK-5: live and offline play, without a
+memory stick too, and a PS1 game (Crash Bandicoot) with its offline sync.
+One known problem: in Star Ocean, skipping a video while playing offline
+froze the game once.
 The PSP log is in `ef0:/SEPLUGINS/pspforxerabora/log.txt`.
 
 ### 5. Play
