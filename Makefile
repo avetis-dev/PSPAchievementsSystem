@@ -39,7 +39,7 @@ test:
 	gcc -g -fsanitize=address,undefined -DNOTICE_HOST -I test/host -I src test/test_notice.c src/notice.c src/font_data.c \
 	  -o test_notice && ./test_notice
 	python3 test/test_bridge.py
-	gcc -O1 -Wall -I src -I $(RC)/include -I $(RC)/src test/test_offline_ach.c src/offline_ach.c \
+	gcc -g -O1 -Wall -fsanitize=address,undefined -fno-sanitize=alignment -I src -I $(RC)/include -I $(RC)/src test/test_offline_ach.c src/offline_ach.c \
 	  $(RC)/src/rcheevos/alloc.c $(RC)/src/rcheevos/condition.c $(RC)/src/rcheevos/condset.c \
 	  $(RC)/src/rcheevos/memref.c $(RC)/src/rcheevos/operand.c $(RC)/src/rcheevos/trigger.c \
 	  $(RC)/src/rcheevos/value.c $(RC)/src/rc_util.c -lm -o test_offline_ach

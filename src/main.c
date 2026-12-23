@@ -1391,9 +1391,41 @@ static int connector_thread(SceSize args, void* argp)
 #define SHOWN_MAX 512
 static char s_set_path[96];
 static uint32_t s_cards_frames, s_cards_us, s_cards_max_us;
+static uint32_t s_win_frames, s_win_us, s_win_slow;
 
-void* offach_alloc(uint32_t size) { return malloc(size); }
-void offach_free(void* p) { free(p); }
+void* offach_alloc_temp(uint32_t size) { return malloc(size); }
+void offach_free_temp(void* p) { free(p); }
+
+/* The rules' block: kernel memory if there is enough, else the game's memory,
+ * as long as the game keeps a good part of what it has free. */
+#define KERNEL_KEEP (24u * 1024)
+#define GAME_KEEP   (512u * 1024)
+static SceUID s_rules_block = -1;
+static int s_rules_part;            /* 1 kernel, 2 the game's memory */
+
+void* offach_alloc(uint32_t size)
+{
+  s_rules_part = 0;
+  if (sceKernelPartitionMaxFreeMemSize(1) >= size + KERNEL_KEEP) {
+    s_rules_block = sceKernelAllocPartitionMemory(1, "RAAgentRules", PSP_SMEM_Low, size, NULL);
+    if (s_rules_block >= 0)
+      s_rules_part = 1;
+  }
+  if (!s_rules_part && sceKernelPartitionMaxFreeMemSize(2) >= size + GAME_KEEP) {
+    s_rules_block = sceKernelAllocPartitionMemory(2, "RAAgentRules", PSP_SMEM_High, size, NULL);
+    if (s_rules_block >= 0)
+      s_rules_part = 2;
+  }
+  return s_rules_part ? sceKernelGetBlockHeadAddr(s_rules_block) : 0;
+}
+
+void offach_free(void* p)
+{
+  (void)p;
+  if (s_rules_block >= 0)
+    sceKernelFreePartitionMemory(s_rules_block);
+  s_rules_block = -1;
+}
 
 static void shown_path(char* out)
 {
@@ -1544,90 +1576,93 @@ static void offline_unlock_step(void)
   }
 }
 
+static int read_set(void* ud, uint32_t pos, void* dst, uint32_t n)
+{
+  SceUID fd = *(SceUID*)ud;
+  if (sceIoLseek32(fd, (int)pos, PSP_SEEK_SET) < 0)
+    return -1;
+  return sceIoRead(fd, dst, n);
+}
+
 /* Loads this game's set if the bridge ever sent it. Rules now checked, or 0. */
 static int offline_cards_start(void)
 {
-  uint8_t head[OFFACH_HEADER];
-  uint32_t total, heap;
-  uint32_t* shown = 0;
-  int n_shown = 0, n;
-  uint8_t* buf;
+  static uint32_t shown[SHOWN_MAX];
+  uint32_t need = 0;
+  int n_shown = 0, n = OFFACH_ERR_MEMORY, tries;
   SceUID fd;
   char path[96];
 
   s_cards_frames = s_cards_us = s_cards_max_us = 0;
+  s_win_frames = s_win_us = s_win_slow = 0;
   sprintf(s_set_path, "%s/sets/%s.set", s_dir, s_hash);
+  if (option("nocards.txt")) {
+    log_str("offline cards: off (nocards.txt)\r\n");
+    return 0;
+  }
+  shown_path(path);
+  fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+  if (fd >= 0) {
+    int got = sceIoRead(fd, shown, sizeof(shown));
+    n_shown = got > 0 ? got / 4 : 0;
+    sceIoClose(fd);
+  }
   fd = sceIoOpen(s_set_path, PSP_O_RDONLY, 0);
   if (fd < 0) {
     log_str("offline cards: no set for this game yet (play it once connected, with xeRAbora 2.5.0+)\r\n");
     return 0;
   }
-  if (sceIoRead(fd, head, OFFACH_HEADER) != OFFACH_HEADER || memcmp(head, "RAS1", 4) != 0) {
-    sceIoClose(fd);
-    return 0;
-  }
-  total = OFFACH_HEADER + (head[8] | head[9] << 8 | head[10] << 16 | (uint32_t)head[11] << 24);
-
-  if (option("nocards.txt")) {
-    sceIoClose(fd);
-    log_str("offline cards: off (nocards.txt)\r\n");
-    return 0;
-  }
-  heap = heap_open();
-  if (heap && heap < total + total / 2) {
-    heap_close();   /* a big set: the kernel heap is too small, try the game memory */
-    heap = 0;
-  }
-  if (!heap) {
-    /* the records (read, then freed) plus the parsed rules: about 3x the text */
-    uint32_t want = (total * 3 + 64 * 1024 + 0xFFFF) & ~0xFFFFu;
-    if (want > 2u * 1024 * 1024)
-      want = 2u * 1024 * 1024;
-    heap = heap_open_user(want, 4u * 1024 * 1024);
-    sprintf(s_line, "offline cards: kernel memory too small; %u KB of game memory %s (%u KB free)\r\n",
-            (unsigned)(want / 1024), heap ? "used" : "not available",
-            (unsigned)(sceKernelPartitionMaxFreeMemSize(2) / 1024));
-    log_str(s_line);
-  }
-  if (!heap) {
-    sceIoClose(fd);
-    log_str("offline cards: no memory for the rules\r\n");
-    return 0;
-  }
-  buf = (uint8_t*)malloc(total);
-  if (!buf || sceIoLseek32(fd, 0, PSP_SEEK_SET) < 0 || sceIoRead(fd, buf, total) != (int)total) {
-    sceIoClose(fd);
-    free(buf);
+  /* the heap is only for the loading: kernel memory, or else the game's */
+  for (tries = 0; tries < 2 && n == OFFACH_ERR_MEMORY; tries++) {
+    if (tries == 0 ? heap_open() : heap_open_user(256 * 1024, GAME_KEEP))
+      n = offach_load(read_set, &fd, shown, n_shown, &need);
     heap_close();
-    log_str("offline cards: the set file is unreadable\r\n");
-    return 0;
   }
   sceIoClose(fd);
 
-  shown_path(path);
-  fd = sceIoOpen(path, PSP_O_RDONLY, 0);
-  if (fd >= 0) {
-    shown = (uint32_t*)malloc(SHOWN_MAX * 4);
-    if (shown) {
-      int got = sceIoRead(fd, shown, SHOWN_MAX * 4);
-      n_shown = got > 0 ? got / 4 : 0;
-    }
-    sceIoClose(fd);
-  }
-
-  n = offach_load(buf, total, shown, n_shown);
-  free(shown);
-  free(buf);
-  sprintf(s_line, "offline cards: %d rules checked each frame (%u already shown), heap %u KB\r\n",
-          n, (unsigned)n_shown, (unsigned)(heap / 1024));
+  if (n > 0)
+    sprintf(s_line, "offline cards: %d rules checked each frame (%u already shown), %u KB of %s memory\r\n",
+            n, (unsigned)n_shown, (unsigned)((need + 1023) / 1024), s_rules_part == 1 ? "kernel" : "game");
+  else if (n == OFFACH_ERR_MEMORY)
+    sprintf(s_line, "offline cards: no memory for the rules (%u KB needed; free: kernel %u KB, game %u KB)\r\n",
+            (unsigned)((need + 1023) / 1024), (unsigned)(sceKernelPartitionMaxFreeMemSize(1) / 1024),
+            (unsigned)(sceKernelPartitionMaxFreeMemSize(2) / 1024));
+  else
+    sprintf(s_line, "offline cards: %s\r\n", n == 0 ? "nothing left to earn" : "the set file is unreadable");
   log_str(s_line);
   log_flush();   /* quitting with HOME ends the plugin without a goodbye */
-  if (n <= 0) {
-    offach_unload();
-    heap_close();
-    return 0;
+  return n > 0 ? n : 0;
+}
+
+static void offline_cards_stop(void);
+
+/* A set with very many conditions can take more time than a frame has, and the
+ * game would crawl. Cards are only a preview: the game comes first. */
+#define WIN_FRAMES   60
+#define WIN_SLOW_US  (WIN_FRAMES * 7000u)     /* 3 such seconds in a row: stop */
+#define WIN_HEAVY_US (WIN_FRAMES * 12000u)    /* stop at once */
+
+static void offline_cards_budget(uint32_t dt)
+{
+  unsigned per_frame;
+  s_win_us += dt;
+  s_win_frames++;
+  if (s_win_us < WIN_HEAVY_US) {
+    if (s_win_frames < WIN_FRAMES)
+      return;
+    s_win_slow = s_win_us >= WIN_SLOW_US ? s_win_slow + 1 : 0;
+    if (s_win_slow < 3) {
+      s_win_us = s_win_frames = 0;
+      return;
+    }
   }
-  return n;
+  per_frame = s_win_us / s_win_frames;
+  offline_cards_stop();
+  sprintf(s_line, "offline cards: off, checking them took %u us per frame and slowed the game\r\n", per_frame);
+  log_str(s_line);
+  notice_push_info("RETROACHIEVEMENTS - OFFLINE", "No banners in this game: too many rules",
+                   "Still recording; achievements unlock at the sync");
+  log_later();
 }
 
 static void offline_cards_frame(void)
@@ -1642,7 +1677,8 @@ static void offline_cards_frame(void)
   s_cards_us += dt;
   if (dt > s_cards_max_us)
     s_cards_max_us = dt;
-  if (s_cards_frames % 3600 == 0) {   /* about once a minute */
+  offline_cards_budget(dt);
+  if (s_cards_frames && s_cards_frames % 3600 == 0) {   /* about once a minute */
     sprintf(s_line, "offline cards: %u frames, %u us per frame on average, %u us at most, %d rules left\r\n",
             (unsigned)s_cards_frames, (unsigned)(s_cards_us / s_cards_frames), (unsigned)s_cards_max_us,
             offach_active());
@@ -1664,7 +1700,6 @@ static void offline_cards_stop(void)
   s_io_unlock = 0;
   s_pend_n = 0;                     /* their texts go away with the set */
   offach_unload();
-  heap_close();
 }
 
 /* ---- the set, from the computer (host0:/sets) to the memory stick ---- */
@@ -1810,7 +1845,7 @@ static int record_offline(SceUID thid)
                      "Cards show now; achievements unlock when you connect");
   else
     notice_push_info("RETROACHIEVEMENTS - OFFLINE", "Recording for RetroAchievements",
-                     "Achievements unlock when you connect to your computer");
+                     "No banners this time; achievements unlock at the sync");
 
   sceKernelChangeThreadPriority(thid, PRIO_STREAM);
   while (!s_connected) {
@@ -1912,6 +1947,8 @@ static void upload_recordings(void)
   buf = (uint8_t*)rec_alloc(16 * 1024);
   if (!buf) {
     sceIoDclose(dir);
+    log_str("upload: no memory now, the recordings stay on the PSP\r\n");
+    log_flush();
     return;
   }
   sceIoMkdir("host0:/recordings", 0777);
@@ -2005,6 +2042,7 @@ static void session(SceUID thid)
     if (agent_streaming() != was_streaming) {
       was_streaming = agent_streaming();
       first_frame = was_streaming;
+      s_rejected = 0;               /* the log line below counts from here */
       /* high priority only while streaming: the thread sleeps until vblank,
          reads ~30 us of memory, then sleeps in the USB write */
       sceKernelChangeThreadPriority(thid, was_streaming ? PRIO_STREAM : PRIO_NORMAL);
@@ -2083,9 +2121,15 @@ static int agent_thread(SceSize args, void* argp)
 
   if (s_ps1)
     load_usb_driver();
-  rc = usb_link_start(report, sizeof(report));
-  log_str(report);
-  log_str(rc < 0 ? "USB: FAILED (offline recording still works)\r\n" : "USB: ready, waiting for the Mac\r\n");
+  if (option("nousb.txt")) {
+    /* e.g. a PSP Go with Bluetooth on: play offline, sync later without the file */
+    rc = -1;
+    log_str("USB: off (nousb.txt), offline recording only\r\n");
+  } else {
+    rc = usb_link_start(report, sizeof(report));
+    log_str(report);
+    log_str(rc < 0 ? "USB: FAILED (offline recording still works)\r\n" : "USB: ready, waiting for the Mac\r\n");
+  }
   log_flush();
 
   io_start();

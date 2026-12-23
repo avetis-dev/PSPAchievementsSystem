@@ -56,6 +56,24 @@ def main(binary):
     assert unlocks[0].startswith("UNLOCK frame=5 id=1001") and "badge=0" in unlocks[0], "delta rule on frame 5"
     assert unlocks[1].startswith("UNLOCK frame=8 id=1002") and "badge=1" in unlocks[1], "pointer chain with mask"
     assert "ACTIVE 0" in out
+    # a big set (more than the reading window), and damaged files: never a crash
+    big = [{"ID": 5000 + i, "Title": f"T{i}", "Description": "d" * 80, "Points": 1, "Flags": 3, "BadgeName": "1",
+            "MemAddr": "_".join(f"0xH8{(i * 31 + k) % 4096:05x}={k}" for k in range(8 + (i == 50) * 600))}
+           for i in range(200)]
+    blob = rb.build_set_file("0123456789abcdef0123456789abcdef", big, set(), badge_fn=lambda name: None)
+    tmp = tempfile.mktemp(suffix=".set")
+    try:
+        for cut in [len(blob)] + list(range(0, len(blob), 997)):
+            with open(tmp, "wb") as f:
+                f.write(blob[:cut])
+            r = subprocess.run([binary, tmp], capture_output=True, text=True)
+            if cut == len(blob):
+                print(r.stdout.splitlines()[0], "of", len(blob), "bytes")
+                assert "LOADED 200" in r.stdout, r
+            else:
+                assert r.returncode == 3, (cut, r)
+    finally:
+        os.unlink(tmp)
     print("OFFLINE CARDS TEST PASSED")
 
 

@@ -37,15 +37,25 @@ typedef struct offach_info {
   const char* desc;
 } offach_info;
 
-/* Memory for the rules: supplied by the platform (rcheevos also uses
- * malloc/free while it parses; the platform provides those too). */
+/* Supplied by the platform. offach_alloc: one block for all rules, kept until
+ * offach_unload(). The temp pair is only used inside offach_load(), as are the
+ * malloc/calloc/free that rcheevos calls while it parses. */
 void* offach_alloc(uint32_t size);
 void  offach_free(void* p);
+void* offach_alloc_temp(uint32_t size);
+void  offach_free_temp(void* p);
 
-/* Reads the whole header+records part of a .set file (not the badges).
- * skip: ids not to check (already shown offline), n_skip of them.
- * Returns the number of rules now checked each frame, or -1 on a bad file. */
-int offach_load(const uint8_t* data, uint32_t len, const uint32_t* skip, int n_skip);
+/* Reads n bytes at position pos of the .set file; returns how many it got. */
+typedef int (*offach_read_fn)(void* ud, uint32_t pos, void* dst, uint32_t n);
+
+#define OFFACH_ERR_FILE   -1
+#define OFFACH_ERR_MEMORY -2
+
+/* Loads the rules of a .set file, piece by piece (never the whole file).
+ * skip: ids not to check (already shown offline), n_skip of them. need: the
+ * size of the rules' block, once it is known. Returns the number of rules now
+ * checked each frame, or OFFACH_ERR_*. */
+int offach_load(offach_read_fn read, void* ud, const uint32_t* skip, int n_skip, uint32_t* need);
 
 /* Badges start here in the file (from the header). */
 uint32_t offach_badges_offset(void);
