@@ -11,6 +11,7 @@
 typedef struct rule {
   rc_trigger_t* trigger;
   offach_info info;
+  volatile int fired;
 } rule;
 
 static rule* s_rules;
@@ -323,6 +324,7 @@ int offach_load(offach_read_fn read, void* ud, const uint32_t* skip, int n_skip,
         ru->info.id = id;
         ru->info.points = points;
         ru->info.badge_index = (int)badge - 1;
+        ru->fired = 0;
         s_count++;
       }
     }
@@ -346,21 +348,44 @@ fail:
   return rc;
 }
 
+void offach_update(void)
+{
+  if (s_active && s_memrefs)
+    rc_update_memref_values(s_memrefs, peek, NULL);
+}
+
+int offach_check(int i)
+{
+  rule* ru;
+  if (i >= s_count)
+    return 0;
+  ru = &s_rules[i];
+  if (ru->trigger && rc_evaluate_trigger(ru->trigger, peek, NULL, NULL) == RC_TRIGGER_STATE_TRIGGERED) {
+    ru->trigger = 0;            /* once is enough */
+    ru->fired = 1;
+  }
+  return 1;
+}
+
+void offach_collect(offach_unlock_fn on_unlock)
+{
+  int i;
+  for (i = 0; i < s_count; i++) {
+    rule* ru = &s_rules[i];
+    if (!ru->fired)
+      continue;
+    ru->fired = 0;
+    s_active--;
+    if (on_unlock)
+      on_unlock(&ru->info);
+  }
+}
+
 void offach_frame(offach_unlock_fn on_unlock)
 {
   int i;
-  if (!s_active || !s_memrefs)
-    return;
-  rc_update_memref_values(s_memrefs, peek, NULL);
-  for (i = 0; i < s_count; i++) {
-    rule* ru = &s_rules[i];
-    if (!ru->trigger)
-      continue;
-    if (rc_evaluate_trigger(ru->trigger, peek, NULL, NULL) == RC_TRIGGER_STATE_TRIGGERED) {
-      ru->trigger = 0;          /* once is enough */
-      s_active--;
-      if (on_unlock)
-        on_unlock(&ru->info);
-    }
-  }
+  offach_update();
+  for (i = 0; offach_check(i); i++)
+    ;
+  offach_collect(on_unlock);
 }

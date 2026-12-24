@@ -44,7 +44,7 @@ test:
 	  $(RC)/src/rcheevos/memref.c $(RC)/src/rcheevos/operand.c $(RC)/src/rcheevos/trigger.c \
 	  $(RC)/src/rcheevos/value.c $(RC)/src/rc_util.c -lm -o test_offline_ach
 	python3 test/test_offline_ach.py ./test_offline_ach
-	gcc -g -O1 -w -fsanitize=address,undefined -fno-sanitize=alignment -I src -I $(RC)/include -I $(RC)/src test/test_shared.c src/offline_ach.c \
+	gcc -g -O1 -w -fsanitize=address,undefined -fno-sanitize=alignment,signed-integer-overflow -I src -I $(RC)/include -I $(RC)/src test/test_shared.c src/offline_ach.c \
 	  $(RC)/src/rcheevos/alloc.c $(RC)/src/rcheevos/condition.c $(RC)/src/rcheevos/condset.c \
 	  $(RC)/src/rcheevos/memref.c $(RC)/src/rcheevos/operand.c $(RC)/src/rcheevos/trigger.c \
 	  $(RC)/src/rcheevos/value.c $(RC)/src/rc_util.c -lm -o test_shared

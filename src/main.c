@@ -1391,7 +1391,7 @@ static int connector_thread(SceSize args, void* argp)
 #define SHOWN_MAX 512
 static char s_set_path[96];
 static uint32_t s_cards_frames, s_cards_us, s_cards_max_us;
-static uint32_t s_win_frames, s_win_us, s_win_slow;
+static uint32_t s_win_frames, s_win_us, s_win_slow, s_win_missed, s_cards_missed, s_rec_us;
 
 void* offach_alloc_temp(uint32_t size) { return malloc(size); }
 void offach_free_temp(void* p) { free(p); }
@@ -1584,9 +1584,10 @@ static int read_set(void* ud, uint32_t pos, void* dst, uint32_t n)
   return sceIoRead(fd, dst, n);
 }
 
-/* Loads this game's set if the bridge ever sent it. Rules now checked, or 0. */
-static int offline_cards_start(void)
+/* Loads this game's set if the bridge ever sent it. Rules now checked, 0, or OFFACH_ERR_*. */
+static int offline_cards_load(void)
 {
+  static char line[256];            /* s_line belongs to the frame loop */
   static uint32_t shown[SHOWN_MAX];
   uint32_t need = 0;
   int n_shown = 0, n = OFFACH_ERR_MEMORY, tries;
@@ -1594,8 +1595,6 @@ static int offline_cards_start(void)
   SceUID fd;
   char path[96];
 
-  s_cards_frames = s_cards_us = s_cards_max_us = 0;
-  s_win_frames = s_win_us = s_win_slow = 0;
   sprintf(s_set_path, "%s/sets/%s.set", s_dir, s_hash);
   if (option("nocards.txt")) {
     log_str("offline cards: off (nocards.txt)\r\n");
@@ -1623,80 +1622,179 @@ static int offline_cards_start(void)
   sceIoClose(fd);
 
   if (n > 0)
-    sprintf(s_line, "offline cards: %d rules checked each frame (%u already shown), %u KB of %s memory, loaded in %u ms\r\n",
+    sprintf(line, "offline cards: %d rules checked each frame (%u already shown), %u KB of %s memory, loaded in %u ms\r\n",
             n, (unsigned)n_shown, (unsigned)((need + 1023) / 1024), s_rules_part == 1 ? "kernel" : "game",
             (sceKernelGetSystemTimeLow() - t0) / 1000);
   else if (n == OFFACH_ERR_MEMORY)
-    sprintf(s_line, "offline cards: no memory for the rules (%u KB needed; free: kernel %u KB, game %u KB)\r\n",
+    sprintf(line, "offline cards: no memory for the rules (%u KB needed; free: kernel %u KB, game %u KB)\r\n",
             (unsigned)((need + 1023) / 1024), (unsigned)(sceKernelPartitionMaxFreeMemSize(1) / 1024),
             (unsigned)(sceKernelPartitionMaxFreeMemSize(2) / 1024));
   else
-    sprintf(s_line, "offline cards: %s\r\n", n == 0 ? "nothing left to earn" : "the set file is unreadable");
-  log_str(s_line);
+    sprintf(line, "offline cards: %s\r\n", n == 0 ? "nothing left to earn" : "the set file is unreadable");
+  log_str(line);
   log_flush();   /* quitting with HOME ends the plugin without a goodbye */
-  return n > 0 ? n : 0;
+  return n;
 }
 
 static void offline_cards_stop(void);
 
-/* A set with very many conditions can take more time than a frame has, and the
- * game would crawl. Cards are only a preview: the game comes first. */
-#define WIN_FRAMES   60
-#define WIN_SLOW_US  (WIN_FRAMES * 7000u)     /* 3 such seconds in a row: stop */
-#define WIN_HEAVY_US (WIN_FRAMES * 12000u)    /* stop at once */
+/* ---- checking the rules without disturbing the game ----
+ * Our frame loop runs above the game's threads, its sound included. Checking a
+ * big set there in one go kept the sound waiting for milliseconds (Toy Story 3
+ * crackled). So the frame loop only reads the values, and this thread checks the
+ * rules on them in short slices with a pause after each. A frame that comes while
+ * it still works is left out; if that is most of them, the cards go off: they are
+ * only a preview, the game comes first. */
+#define SLICE_US      400u
+#define SLICE_REST_US 250u
+#define WIN_FRAMES    60
+#define WIN_READ_US   (WIN_FRAMES * 5000u)
 
-static void offline_cards_budget(uint32_t dt)
+static volatile int s_load_state;           /* 0 none, 1 loading, 2 done */
+static volatile int s_load_result;
+static SceUID s_check_sema = -1;
+static int s_check_ok;
+static volatile int s_check_busy;
+static volatile uint32_t s_check_us, s_check_runs, s_check_max;
+
+static int check_thread(SceSize args, void* argp)
 {
-  unsigned per_frame;
-  s_win_us += dt;
-  s_win_frames++;
-  if (s_win_us < WIN_HEAVY_US) {
-    if (s_win_frames < WIN_FRAMES)
-      return;
-    s_win_slow = s_win_us >= WIN_SLOW_US ? s_win_slow + 1 : 0;
-    if (s_win_slow < 3) {
-      s_win_us = s_win_frames = 0;
-      return;
+  (void)args; (void)argp;
+  for (;;) {
+    uint32_t start, sum = 0;
+    int i;
+    sceKernelWaitSema(s_check_sema, 1, NULL);
+    start = clock_us();
+    for (i = 0; offach_check(i); i++) {
+      uint32_t t = clock_us() - start;
+      if (t >= SLICE_US) {
+        sum += t;
+        sceKernelDelayThread(SLICE_REST_US);
+        start = clock_us();
+      }
     }
+    sum += clock_us() - start;
+    s_check_us += sum;
+    s_check_runs++;
+    if (sum > s_check_max)
+      s_check_max = sum;
+    s_check_busy = 0;
   }
-  per_frame = s_win_us / s_win_frames;
-  offline_cards_stop();
-  sprintf(s_line, "offline cards: off, checking them took %u us per frame and slowed the game\r\n", per_frame);
+  return 0;
+}
+
+static void check_start(void)
+{
+  SceUID th;
+  s_check_sema = sceKernelCreateSema("RAAgentCheckSema", 0, 0, 1, NULL);
+  th = sceKernelCreateThread("RAAgentCheck", check_thread, 0x1C, 0x2000, 0, NULL);
+  s_check_ok = s_check_sema >= 0 && th >= 0 && sceKernelStartThread(th, 0, NULL) >= 0;
+}
+
+static void cards_log(const char* what)
+{
+  uint32_t f = s_cards_frames ? s_cards_frames : 1, r = s_check_runs ? s_check_runs : 1;
+  snprintf(s_line, sizeof(s_line),
+           "offline cards: %s%u frames, %u left out; per frame: reading %u us (max %u), checking %u us (max %u), recording %u us; %d rules left\r\n",
+           what, (unsigned)s_cards_frames, (unsigned)s_cards_missed, (unsigned)(s_cards_us / f), (unsigned)s_cards_max_us,
+           (unsigned)(s_check_us / r), (unsigned)s_check_max, (unsigned)(s_rec_us / f), offach_active());
   log_str(s_line);
-  notice_push_info("RETROACHIEVEMENTS - OFFLINE", "No banners in this game: too many rules",
-                   "Still recording; achievements unlock at the sync");
-  log_later();
 }
 
 static void offline_cards_frame(void)
 {
-  uint32_t t0, dt;
+  uint32_t t0, dt = 0;
+  int missed = 0;
+  if (s_load_state == 1)
+    return;
+  if (s_load_state == 2) {
+    s_load_state = 0;
+    s_rec_us = 0;
+    if (s_load_result == OFFACH_ERR_MEMORY)
+      notice_push_info("RETROACHIEVEMENTS - OFFLINE", "No banners: too little free memory",
+                       "Still recording; achievements unlock at the sync");
+  }
   if (!offach_active())
     return;
-  t0 = clock_us();
-  offach_frame(on_offline_unlock);
-  dt = clock_us() - t0;
   s_cards_frames++;
-  s_cards_us += dt;
-  if (dt > s_cards_max_us)
-    s_cards_max_us = dt;
-  offline_cards_budget(dt);
-  if (s_cards_frames && s_cards_frames % 3600 == 0) {   /* about once a minute */
-    sprintf(s_line, "offline cards: %u frames, %u us per frame on average, %u us at most, %d rules left\r\n",
-            (unsigned)s_cards_frames, (unsigned)(s_cards_us / s_cards_frames), (unsigned)s_cards_max_us,
-            offach_active());
-    log_str(s_line);
+  if (s_check_busy) {
+    s_cards_missed++;
+    missed = 1;
+  } else {
+    offach_collect(on_offline_unlock);
+    t0 = clock_us();
+    offach_update();
+    dt = clock_us() - t0;
+    s_cards_us += dt;
+    if (dt > s_cards_max_us)
+      s_cards_max_us = dt;
+    if (s_check_ok) {
+      s_check_busy = 1;
+      sceKernelSignalSema(s_check_sema, 1);
+    } else {
+      int i;
+      for (i = 0; offach_check(i); i++)
+        ;
+    }
+  }
+
+  s_win_us += dt;
+  s_win_missed += missed;
+  if (++s_win_frames >= WIN_FRAMES) {
+    s_win_slow = s_win_missed > WIN_FRAMES * 3 / 4 || s_win_us > WIN_READ_US ? s_win_slow + 1 : 0;
+    s_win_frames = s_win_us = s_win_missed = 0;
+    if (s_win_slow >= 5) {
+      cards_log("off, the set is too big for this game; ");
+      s_cards_frames = 0;
+      offline_cards_stop();
+      notice_push_info("RETROACHIEVEMENTS - OFFLINE", "No banners in this game: too many rules",
+                       "Still recording; achievements unlock at the sync");
+      log_later();
+      return;
+    }
+  }
+  if (s_cards_frames % 3600 == 0) {   /* about once a minute */
+    cards_log("");
     log_later();
+  }
+}
+
+/* Loading a big set takes seconds (Toy Story 3: six). It runs beside the frame
+ * loop, so the recording has no gap at the start; the cards begin when it is done. */
+static int load_thread(SceSize args, void* argp)
+{
+  (void)args; (void)argp;
+  s_load_result = offline_cards_load();
+  s_load_state = 2;
+  sceKernelExitDeleteThread(0);
+  return 0;
+}
+
+static void offline_cards_start(void)
+{
+  SceUID th;
+  s_cards_frames = s_cards_us = s_cards_max_us = 0;
+  s_win_frames = s_win_us = s_win_slow = s_win_missed = s_cards_missed = s_rec_us = 0;
+  s_check_us = s_check_runs = s_check_max = 0;
+  s_load_state = 1;
+  th = sceKernelCreateThread("RAAgentLoad", load_thread, PRIO_NORMAL, 0x4000, 0, NULL);
+  if (th < 0 || sceKernelStartThread(th, 0, NULL) < 0) {
+    if (th >= 0)
+      sceKernelDeleteThread(th);
+    s_load_state = 0;
+    log_str("offline cards: no thread to load them\r\n");
   }
 }
 
 static void offline_cards_stop(void)
 {
-  if (s_cards_frames) {
-    sprintf(s_line, "offline cards: %u frames, %u us per frame on average, %u us at most\r\n",
-            (unsigned)s_cards_frames, (unsigned)(s_cards_us / s_cards_frames), (unsigned)s_cards_max_us);
-    log_str(s_line);
-  }
+  while (s_load_state == 1)         /* cannot be cut short */
+    idle_delay(20 * 1000);
+  s_load_state = 0;
+  while (s_check_busy)              /* it works on the rules we are about to free */
+    sceKernelDelayThread(1000);
+  if (s_cards_frames)
+    cards_log("");
   s_cards_frames = 0;
   while (s_io_unlock == 1)
     sceKernelDelayThread(10 * 1000);
@@ -1843,20 +1941,20 @@ static int record_offline(SceUID thid)
   }
   log_line("offline: recording to ", s_rec_path);
   log_flush();
-  if (offline_cards_start() > 0)
-    notice_push_info("RETROACHIEVEMENTS - OFFLINE", "Recording for RetroAchievements",
-                     "Cards show now; achievements unlock when you connect");
-  else
-    notice_push_info("RETROACHIEVEMENTS - OFFLINE", "Recording for RetroAchievements",
-                     "No banners this time; achievements unlock at the sync");
+  offline_cards_start();
+  notice_push_info("RETROACHIEVEMENTS - OFFLINE", "Recording for RetroAchievements",
+                   "Achievements unlock when you connect to your computer");
 
   sceKernelChangeThreadPriority(thid, PRIO_STREAM);
   while (!s_connected) {
     unsigned vc;
+    uint32_t t0;
     draw_step();
     vc = (unsigned)sceDisplayGetVcount();
+    t0 = clock_us();
     agent_capture(vc, clock_us, 0);
     rec_frame(agent_captured_values(), last_vc ? vc - last_vc : 0, clock_us());
+    s_rec_us += clock_us() - t0;
     offline_cards_frame();
     offline_unlock_step();
     last_vc = vc;
@@ -2136,6 +2234,7 @@ static int agent_thread(SceSize args, void* argp)
   log_flush();
 
   io_start();
+  check_start();
   s_write_sema = sceKernelCreateSema("RAAgentRecSema", 0, 0, 2, NULL);
   {
     SceUID w = sceKernelCreateThread("RAAgentRecWriter", writer_thread, 0x50, 0x2000, 0, NULL);

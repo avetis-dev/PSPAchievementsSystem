@@ -65,6 +65,15 @@ uint32_t offach_badges_offset(void);
 typedef void (*offach_unlock_fn)(const offach_info* info);
 void offach_frame(offach_unlock_fn on_unlock);
 
+/* The same in three parts, so that only the first has to happen at once:
+ *   offach_update()   reads every address (the frame's values)
+ *   offach_check(i)   rule i on those values; 0 when i is past the last rule.
+ *                     Any thread, any pace, but done before the next update.
+ *   offach_collect()  reports the rules that fired in the checks */
+void offach_update(void);
+int  offach_check(int i);
+void offach_collect(offach_unlock_fn on_unlock);
+
 /* Rules being checked right now. */
 int offach_active(void);
 
