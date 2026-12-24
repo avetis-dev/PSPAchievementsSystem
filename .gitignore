@@ -12,6 +12,7 @@ test_notice
 sim_prime
 test_shared
 test_heap
+test_strtoul
 test/*.bin
 
 # release packages

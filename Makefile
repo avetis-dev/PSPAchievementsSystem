@@ -1,7 +1,7 @@
 TARGET = pspforxerabora
 RC     = third_party/rcheevos
 OBJS   = src/main.o src/agent.o src/record.o src/notice.o src/font_data.o src/usb_link.o src/ra_hash.o src/ra_hash_ps1.o src/md5.o \
-         src/offline_ach.o src/psp_libc.o \
+         src/offline_ach.o src/psp_libc.o src/strtoul.o \
          $(RC)/src/rcheevos/alloc.o $(RC)/src/rcheevos/condition.o $(RC)/src/rcheevos/condset.o \
          $(RC)/src/rcheevos/memref.o $(RC)/src/rcheevos/operand.o $(RC)/src/rcheevos/trigger.o \
          $(RC)/src/rcheevos/value.o $(RC)/src/rc_util.o
@@ -54,6 +54,8 @@ test:
 	  $(RC)/src/rcheevos/memref.c $(RC)/src/rcheevos/operand.c $(RC)/src/rcheevos/trigger.c \
 	  $(RC)/src/rcheevos/value.c $(RC)/src/rc_util.c -lm -o test_heap
 	for i in 1 2 3 4 5; do ./test_heap $$i || exit 1; done
+	gcc -Wall -O2 -fno-builtin -Dstrtoul=our_strtoul -c src/strtoul.c -o test_strtoul.o
+	gcc -Wall -O2 test/test_strtoul.c test_strtoul.o -o test_strtoul && ./test_strtoul
 	gcc -O1 -w -DRC_HASH_NO_ENCRYPTED -I $(RCHEEVOS)/include -I $(RCHEEVOS)/src -I $(RCHEEVOS)/src/hash \
 	  -I $(RCHEEVOS)/test/hash -I $(RCHEEVOS)/test test/test_hash.c src/ra_hash.c src/md5.c \
 	  $(RCHEEVOS)/test/hash/hash_data.c \
