@@ -1590,6 +1590,7 @@ static int offline_cards_start(void)
   static uint32_t shown[SHOWN_MAX];
   uint32_t need = 0;
   int n_shown = 0, n = OFFACH_ERR_MEMORY, tries;
+  unsigned t0;
   SceUID fd;
   char path[96];
 
@@ -1613,16 +1614,18 @@ static int offline_cards_start(void)
     return 0;
   }
   /* the heap is only for the loading: kernel memory, or else the game's */
-  for (tries = 0; tries < 2 && n == OFFACH_ERR_MEMORY; tries++) {
-    if (tries == 0 ? heap_open() : heap_open_user(256 * 1024, GAME_KEEP))
+  t0 = sceKernelGetSystemTimeLow();
+  for (tries = 0; tries < 3 && n == OFFACH_ERR_MEMORY; tries++) {
+    if (tries == 0 ? heap_open() : heap_open_user((tries == 1 ? 256 : 768) * 1024, GAME_KEEP))
       n = offach_load(read_set, &fd, shown, n_shown, &need);
     heap_close();
   }
   sceIoClose(fd);
 
   if (n > 0)
-    sprintf(s_line, "offline cards: %d rules checked each frame (%u already shown), %u KB of %s memory\r\n",
-            n, (unsigned)n_shown, (unsigned)((need + 1023) / 1024), s_rules_part == 1 ? "kernel" : "game");
+    sprintf(s_line, "offline cards: %d rules checked each frame (%u already shown), %u KB of %s memory, loaded in %u ms\r\n",
+            n, (unsigned)n_shown, (unsigned)((need + 1023) / 1024), s_rules_part == 1 ? "kernel" : "game",
+            (sceKernelGetSystemTimeLow() - t0) / 1000);
   else if (n == OFFACH_ERR_MEMORY)
     sprintf(s_line, "offline cards: no memory for the rules (%u KB needed; free: kernel %u KB, game %u KB)\r\n",
             (unsigned)((need + 1023) / 1024), (unsigned)(sceKernelPartitionMaxFreeMemSize(1) / 1024),

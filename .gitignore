@@ -10,6 +10,7 @@ test_hash_ps1
 test_offline_ach
 test_notice
 sim_prime
+test_shared
 test/*.bin
 
 # release packages

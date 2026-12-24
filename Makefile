@@ -44,6 +44,11 @@ test:
 	  $(RC)/src/rcheevos/memref.c $(RC)/src/rcheevos/operand.c $(RC)/src/rcheevos/trigger.c \
 	  $(RC)/src/rcheevos/value.c $(RC)/src/rc_util.c -lm -o test_offline_ach
 	python3 test/test_offline_ach.py ./test_offline_ach
+	gcc -g -O1 -w -fsanitize=address,undefined -fno-sanitize=alignment -I src -I $(RC)/include -I $(RC)/src test/test_shared.c src/offline_ach.c \
+	  $(RC)/src/rcheevos/alloc.c $(RC)/src/rcheevos/condition.c $(RC)/src/rcheevos/condset.c \
+	  $(RC)/src/rcheevos/memref.c $(RC)/src/rcheevos/operand.c $(RC)/src/rcheevos/trigger.c \
+	  $(RC)/src/rcheevos/value.c $(RC)/src/rc_util.c -lm -o test_shared
+	for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do ASAN_OPTIONS=detect_leaks=0 ./test_shared $$i || exit 1; done
 	gcc -O1 -w -DRC_HASH_NO_ENCRYPTED -I $(RCHEEVOS)/include -I $(RCHEEVOS)/src -I $(RCHEEVOS)/src/hash \
 	  -I $(RCHEEVOS)/test/hash -I $(RCHEEVOS)/test test/test_hash.c src/ra_hash.c src/md5.c \
 	  $(RCHEEVOS)/test/hash/hash_data.c \
