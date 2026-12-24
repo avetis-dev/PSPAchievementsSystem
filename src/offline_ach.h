@@ -45,6 +45,10 @@ void  offach_free(void* p);
 void* offach_alloc_temp(uint32_t size);
 void  offach_free_temp(void* p);
 
+/* The temp allocator calls this when it has no memory left: offach_load() then
+ * returns OFFACH_ERR_MEMORY at once, without freeing its temp blocks. */
+void offach_out_of_memory(void);
+
 /* Reads n bytes at position pos of the .set file; returns how many it got. */
 typedef int (*offach_read_fn)(void* ud, uint32_t pos, void* dst, uint32_t n);
 
@@ -56,6 +60,10 @@ typedef int (*offach_read_fn)(void* ud, uint32_t pos, void* dst, uint32_t n);
  * size of the rules' block, once it is known. Returns the number of rules now
  * checked each frame, or OFFACH_ERR_*. */
 int offach_load(offach_read_fn read, void* ud, const uint32_t* skip, int n_skip, uint32_t* need);
+
+/* After offach_load(): rules left out because rcheevos could not read them, and
+ * its error code for the first of them. */
+int offach_unreadable(int* first_error);
 
 /* Badges start here in the file (from the header). */
 uint32_t offach_badges_offset(void);

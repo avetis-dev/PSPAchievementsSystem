@@ -1399,7 +1399,8 @@ void offach_free_temp(void* p) { free(p); }
 /* The rules' block: kernel memory if there is enough, else the game's memory,
  * as long as the game keeps a good part of what it has free. */
 #define KERNEL_KEEP (24u * 1024)
-#define GAME_KEEP   (512u * 1024)
+/* a PS1 game lives in its own fixed block; what is free beside it stays free */
+#define GAME_KEEP   (s_ps1 ? 64u * 1024 : 512u * 1024)
 static SceUID s_rules_block = -1;
 static int s_rules_part;            /* 1 kernel, 2 the game's memory */
 
@@ -1590,7 +1591,7 @@ static int offline_cards_load(void)
   static char line[256];            /* s_line belongs to the frame loop */
   static uint32_t shown[SHOWN_MAX];
   uint32_t need = 0;
-  int n_shown = 0, n = OFFACH_ERR_MEMORY, tries;
+  int n_shown = 0, n = OFFACH_ERR_MEMORY, tries, unreadable, error = 0;
   unsigned t0;
   SceUID fd;
   char path[96];
@@ -1614,12 +1615,14 @@ static int offline_cards_load(void)
   }
   /* the heap is only for the loading: kernel memory, or else the game's */
   t0 = sceKernelGetSystemTimeLow();
-  for (tries = 0; tries < 3 && n == OFFACH_ERR_MEMORY; tries++) {
-    if (tries == 0 ? heap_open() : heap_open_user((tries == 1 ? 256 : 768) * 1024, GAME_KEEP))
+  for (tries = 0; tries < 4 && n == OFFACH_ERR_MEMORY; tries++) {
+    static const uint32_t user_kb[] = { 0, 64, 256, 768 };
+    if (tries == 0 ? heap_open() : heap_open_user(user_kb[tries] * 1024, GAME_KEEP))
       n = offach_load(read_set, &fd, shown, n_shown, &need);
     heap_close();
   }
   sceIoClose(fd);
+  unreadable = offach_unreadable(&error);
 
   if (n > 0)
     sprintf(line, "offline cards: %d rules checked each frame (%u already shown), %u KB of %s memory, loaded in %u ms\r\n",
@@ -1630,8 +1633,15 @@ static int offline_cards_load(void)
             (unsigned)((need + 1023) / 1024), (unsigned)(sceKernelPartitionMaxFreeMemSize(1) / 1024),
             (unsigned)(sceKernelPartitionMaxFreeMemSize(2) / 1024));
   else
-    sprintf(line, "offline cards: %s\r\n", n == 0 ? "nothing left to earn" : "the set file is unreadable");
+    sprintf(line, "offline cards: %s\r\n", n < 0 ? "the set file is unreadable" :
+            unreadable ? "no rule could be read" : "nothing left to earn");
   log_str(line);
+  if (unreadable) {
+    sprintf(line, "offline cards: %d rules left out, first error %d (heap: try %d; free: kernel %u KB, game %u KB)\r\n",
+            unreadable, error, tries, (unsigned)(sceKernelPartitionMaxFreeMemSize(1) / 1024),
+            (unsigned)(sceKernelPartitionMaxFreeMemSize(2) / 1024));
+    log_str(line);
+  }
   log_flush();   /* quitting with HOME ends the plugin without a goodbye */
   return n;
 }

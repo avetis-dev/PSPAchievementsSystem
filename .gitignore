@@ -11,6 +11,7 @@ test_offline_ach
 test_notice
 sim_prime
 test_shared
+test_heap
 test/*.bin
 
 # release packages

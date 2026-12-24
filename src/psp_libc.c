@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "psp_libc.h"
+#include "offline_ach.h"
 
 static SceUID s_heap = -1;
 static uint32_t s_size;
@@ -61,8 +62,10 @@ void* malloc(size_t n)
   if (s_heap < 0 || n == 0)
     return 0;
   b = (uint32_t*)sceKernelAllocHeapMemory(s_heap, (SceSize)(n + 8));
-  if (!b)
+  if (!b) {
+    offach_out_of_memory();         /* ends the loading; see offline_ach.c */
     return 0;
+  }
   b[0] = (uint32_t)n;
   return b + 2;
 }

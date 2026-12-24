@@ -20,6 +20,7 @@ static int s_active;
 static void* s_arena;
 static rc_memrefs_t* s_memrefs;    /* every address the rules read, once for all of them */
 static uint32_t s_badges_offset;
+static int s_unreadable, s_unreadable_error;
 
 static uint32_t rd32(const uint8_t* p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 static uint32_t rd16(const uint8_t* p) { return p[0] | p[1] << 8; }
@@ -42,6 +43,7 @@ static int skipped(uint32_t id, const uint32_t* skip, int n)
 
 uint32_t offach_badges_offset(void) { return s_badges_offset; }
 int offach_active(void) { return s_active; }
+int offach_unreadable(int* first_error) { *first_error = s_unreadable_error; return s_unreadable; }
 
 void offach_unload(void)
 {
@@ -191,7 +193,8 @@ static rc_trigger_t* parse_rule(void* buf, int size, const char* memaddr)
 
 #define ALIGN8(n) (((n) + 7) & ~7u)
 
-int offach_load(offach_read_fn read, void* ud, const uint32_t* skip, int n_skip, uint32_t* need_bytes)
+static int __attribute__((noinline)) load_set(offach_read_fn read, void* ud, const uint32_t* skip, int n_skip,
+                                              uint32_t* need_bytes)
 {
   uint32_t count, records_bytes, pos, need, active, i, n_mem = 0, n_mod = 0;
   uint8_t head[OFFACH_HEADER];
@@ -202,6 +205,7 @@ int offach_load(offach_read_fn read, void* ud, const uint32_t* skip, int n_skip,
   int pass, rc = OFFACH_ERR_FILE;
 
   offach_unload();
+  s_unreadable = s_unreadable_error = 0;
   *need_bytes = 0;
   if (read(ud, 0, head, OFFACH_HEADER) != OFFACH_HEADER || memcmp(head, "RAS1", 4) != 0)
     return OFFACH_ERR_FILE;
@@ -292,8 +296,11 @@ int offach_load(offach_read_fn read, void* ud, const uint32_t* skip, int n_skip,
           rc = OFFACH_ERR_MEMORY;
           goto fail;
         }
-        if (size <= 0)
-          continue;             /* a rule this rcheevos cannot read: no card for it */
+        if (size <= 0) {        /* a rule this rcheevos cannot read: no card for it */
+          if (!s_unreadable++)
+            s_unreadable_error = size;
+          continue;
+        }
         need += ALIGN8((uint32_t)size) + texts;
         active++;
         n_mem = rc_memrefs_count_memrefs(shared);
@@ -345,6 +352,34 @@ fail:
   if (shared)
     rc_memrefs_destroy(shared);
   offach_unload();
+  return rc;
+}
+
+/* A failed malloc inside rcheevos comes back as a rule it "cannot read", or as a
+ * write through a null pointer. So a failed allocation never returns to it: the
+ * allocator calls offach_out_of_memory() and the whole loading ends right here.
+ * What it had allocated goes with the loading heap. */
+static void* s_oom_jump[5];
+static volatile int s_loading;
+
+void offach_out_of_memory(void)
+{
+  if (s_loading) {
+    s_loading = 0;
+    __builtin_longjmp(s_oom_jump, 1);
+  }
+}
+
+int offach_load(offach_read_fn read, void* ud, const uint32_t* skip, int n_skip, uint32_t* need_bytes)
+{
+  int rc;
+  if (__builtin_setjmp(s_oom_jump)) {
+    offach_unload();
+    return OFFACH_ERR_MEMORY;
+  }
+  s_loading = 1;
+  rc = load_set(read, ud, skip, n_skip, need_bytes);
+  s_loading = 0;
   return rc;
 }
 
