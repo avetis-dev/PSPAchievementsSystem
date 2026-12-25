@@ -5,14 +5,20 @@
 <p align="center">
   <a href="https://github.com/avetis-dev/PSPAchievementsSystem/releases"><img src="https://img.shields.io/github/v/release/avetis-dev/PSPAchievementsSystem?label=release" alt="Latest release"></a>
   <a href="https://github.com/avetis-dev/PSPAchievementsSystem/actions/workflows/build.yml"><img src="https://github.com/avetis-dev/PSPAchievementsSystem/actions/workflows/build.yml/badge.svg" alt="Build"></a>
-  <img src="https://img.shields.io/badge/runs%20on-PSP%20%C2%B7%20Windows%20%C2%B7%20macOS-555" alt="Runs on PSP, Windows and macOS">
+  <img src="https://img.shields.io/badge/runs%20on-PSP%20%C2%B7%20Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-555" alt="Runs on PSP, Windows, macOS and Linux">
   <img src="https://img.shields.io/badge/mode-softcore-4c8f2f" alt="Softcore">
   <a href="https://github.com/hacan359/xerabora"><img src="https://img.shields.io/badge/built%20on-xeRAbora-8a2be2" alt="Built on xeRAbora"></a>
 </p>
 
-> **Something does not work?** Read [Before you report a problem](docs/TROUBLESHOOTING.md)
-> first: the two logs that make a report useful, and the fixes for the
-> common problems.
+<p align="center">
+  <b><a href="../../releases/latest">⬇️ Download</a></b> ·
+  <a href="#setup">Setup</a> ·
+  <a href="#playing-offline">Offline play</a> ·
+  <a href="#ps1-games">PS1 games</a> ·
+  <a href="#tested-games">Tested games</a> ·
+  <a href="docs/TROUBLESHOOTING.md">Help</a> ·
+  <a href="https://discord.gg/tntaqBRgf">Discord</a>
+</p>
 
 # PSP for xeRAbora
 
@@ -20,13 +26,22 @@
 achievements on your RetroAchievements profile. A gold banner slides in
 on the PSP screen at each unlock. No emulator.
 
-No signal on the metro? Play anyway: the PSP records your run, and the
-achievements unlock the next time you plug it into your computer.
+<p align="center">
+  <img src="docs/unlock.gif" alt="The unlock banner slides in on the PSP screen" width="640">
+  <br><sub>The unlock banner, drawn by the plugin over the game (animated example).</sub>
+</p>
+
+## At home or on the metro
 
 <p align="center">
-  <img src="docs/unlock.png" alt="The unlock banner on the PSP screen" width="640">
-  <br><sub>The unlock banner, drawn by the plugin over the game (example text).</sub>
+  <img src="docs/how-it-works.png" alt="Play plugged in, play anywhere, then plug in and sync" width="820">
 </p>
+
+1. **Play plugged in.** Achievements reach your profile the moment you earn them.
+2. **Play anywhere.** No cable, no internet: the PSP records your game and still
+   shows the banner.
+3. **Plug in and sync.** The recording is replayed on your computer, and what you
+   earned unlocks on your profile.
 
 > [!IMPORTANT]
 > **Half of this is [xeRAbora](https://github.com/hacan359/xerabora) by
@@ -36,7 +51,8 @@ achievements unlock the next time you plug it into your computer.
 > xeRAbora protocol, so that same client works for PSP games too.
 > Please support the original project.
 
-## Coming from PSP Achievements System?
+<details>
+<summary><b>Coming from the old PSP Achievements System plugin? Read this first.</b></summary>
 
 This repository used to hold **PSP Achievements System / PSPAchievementsNG**.
 That plugin is retired: it could not use real RetroAchievements sets.
@@ -46,19 +62,18 @@ Before you install, open `ms0:/SEPLUGINS/PLUGINS.TXT` and **delete** any
 line with `PSPAchievementsNG.prx` or `PspAchievements.prx`. Two achievement
 plugins at once will fight over the game.
 
+</details>
+
 ## What you get
 
-- Real RetroAchievements in PSP games, on your own profile.
-- A banner on the PSP at each unlock, with the badge, title and points,
-  and a short chime.
-- **Offline play:** the PSP records while unplugged, shows the unlock
-  banner right away, and the achievements reach your profile when you plug
-  it back in.
-- The game's Rich Presence on your profile while you play.
-- One app on Windows or the Mac: double-click to start, one button to stop.
-  On Windows the xeRAbora client comes in the same zip.
-- 59–60 fps in the games tested so far; the plugin reads only the
-  memory the achievement set needs.
+| | |
+|---|---|
+| 🏆 **Real achievements** | In PSP and PS1 games, on your own RetroAchievements profile |
+| 🔔 **A banner on the PSP** | Badge, title and points at each unlock, with a short chime in PSP games |
+| 🎒 **Offline play** | The PSP records while unplugged; your achievements unlock at the next sync |
+| 🎮 **Your status** | Rich Presence on your profile and in Discord while you play plugged in |
+| 🖱️ **One app** | Windows, Mac or Linux. On Windows the xeRAbora client is in the same zip |
+| ⚡ **Light** | 59–60 fps in the games tested so far; the plugin reads only what the set needs |
 
 **Softcore only.** Hardcore needs approval from RetroAchievements and is
 not part of this release.
@@ -279,6 +294,9 @@ they work like PSP games: online, offline and with the unlock banner.
 | Kingdom Hearts: Birth by Sleep -Final Mix- (English patch) | ULJM05775 | Achievements | igor ven |
 | Grand Theft Auto: Vice City Stories (Russian fan translation, RetroAchievements patch) | ULES00502 | Achievements, online and offline; the banner blinks in this game | avetis-dev |
 | Spyro 2: Ripto's Rage (PS1, Russian fan translation) | SCUS-94425 | Achievements, online and offline; the banner blinks | avetis-dev |
+| Toy Story 3 | ULES01406 | Achievements, online and offline; 9 of 97 cannot unlock yet | avetis-dev |
+| The 3rd Birthday | ULES01513 | Achievements, offline | avetis-dev |
+| Spider-Man (PS1) | SLUS-00875 | Achievements, online and offline; the banner blinks | avetis-dev |
 
 Tried a game that is not here? Tell us on my Discord server,
 [PSP Achievement System](https://discord.gg/tntaqBRgf), and it goes on
@@ -289,8 +307,9 @@ The bridge says so in its log right after the game starts.
 
 ## Something does not work?
 
-See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). Questions and ideas
-are welcome in the [issues](../../issues).
+Read [Before you report a problem](docs/TROUBLESHOOTING.md) first: it has the fixes
+for the common problems and the two logs that make a report useful. Questions and
+ideas are welcome in the [issues](../../issues).
 
 ## How it works
 
