@@ -31,6 +31,26 @@ on the PSP screen at each unlock. No emulator.
   <br><sub>The unlock banner, drawn by the plugin over the game (animated example).</sub>
 </p>
 
+## New: your achievements in the XMB
+
+<p align="center">
+  <img src="docs/xmb.webp" alt="Opening the achievements from the Game column of the XMB on a real PSP-3000" width="640">
+  <br><sub>Filmed on a real PSP-3000. The screen opens over the XMB, with no app to start.</sub>
+</p>
+
+A new **Achievements** item in the Game column shows all your games, your
+progress, and every achievement with its description and points. It works
+without a cable or a computer.
+
+<p align="center">
+  <img src="docs/xmb-photo.jpg" alt="The Achievements item with a trophy icon in the Game column of the XMB" width="560">
+</p>
+
+> [!NOTE]
+> **Coming in 1.3, not in the current release yet.** It is being tested now, so
+> far on a PSP-3000 with ARK-5. Want to try it on your PSP? Join the
+> [Discord](https://discord.gg/tntaqBRgf).
+
 ## At home or on the metro
 
 <p align="center">
