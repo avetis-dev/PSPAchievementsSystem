@@ -8,6 +8,7 @@ computer when the PSP is in USB mode (Settings -> USB Connection).
     game.txt / pops.txt when they exist (PRO and ME firmwares), and turns off
     the lines of the old plugin (PSPAchievementsNG / PspAchievements).
     PLUGINS.TXT is backed up once as PLUGINS.TXT.bak.
+  - if wanted, xmb.prx with its vsh line: the achievements in the XMB (ARK only).
 
 The plugin files come from the release zip: SEPLUGINS/pspforxerabora/ next to
 the windows, mac or linux folder.
@@ -15,6 +16,7 @@ the windows, mac or linux folder.
 Used by the Windows app's "Install on PSP" button, by the Mac app, and from a
 terminal:   python3 psp_install.py            (finds the PSP)
             python3 psp_install.py /Volumes/PSP  (or a given folder)
+            --xmb / --no-xmb: with or without the achievements in the XMB
 """
 import os
 import shutil
@@ -23,7 +25,9 @@ import sys
 
 HERE = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
 FILES = ("pspforxerabora.prx", "usbhostfs.prx")
+XMB_FILE = "xmb.prx"
 PRX = "ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx"
+XMB_PRX = "ms0:/SEPLUGINS/pspforxerabora/xmb.prx"
 OLD_PLUGINS = ("pspachievementsng.prx", "pspachievements.prx")
 
 
@@ -40,6 +44,16 @@ def plugin_files():
     if os.path.isfile(a) and os.path.isfile(b):
         return [os.path.abspath(a), os.path.abspath(b)]
     return None
+
+
+def xmb_file(files=None):
+    """xmb.prx to install, or None when this copy of the app does not have it."""
+    files = files or plugin_files()
+    if isinstance(files, list):
+        tries = [os.path.join(os.path.dirname(files[0]), XMB_FILE), os.path.join(os.path.dirname(files[0]), "app", XMB_FILE)]
+    else:
+        tries = [os.path.join(files, XMB_FILE)] if files else []
+    return next((p for p in tries if os.path.isfile(p)), None)
 
 
 def _child(folder, name):
@@ -141,8 +155,9 @@ def _write(path, text, encoding):
     os.replace(part, path)
 
 
-def _edit_plugins_txt(path, report):
-    """ARK's SEPLUGINS/PLUGINS.TXT: our game and pops lines on, the old plugin's lines gone."""
+def _edit_plugins_txt(path, report, xmb=None):
+    """ARK's SEPLUGINS/PLUGINS.TXT: our game and pops lines on, the old plugin's lines gone.
+    xmb: True = the vsh line of xmb.prx on, False = gone, None = as it is."""
     want = {"game": f"game, {PRX}, on", "pops": f"pops, {PRX}, on"}
     lines, nl, enc = [], "\r\n", "utf-8"
     if os.path.isfile(path):
@@ -154,11 +169,16 @@ def _edit_plugins_txt(path, report):
         if not os.path.exists(path + ".bak"):
             with open(path + ".bak", "wb") as f:
                 f.write(raw)
-    out, have, removed = [], set(), 0
+    out, have, removed, had_xmb = [], set(), 0, False
     for line in lines:
         low = line.strip().lower()
         if any(old in low for old in OLD_PLUGINS):
             removed += 1
+            continue
+        if xmb is not None and "pspforxerabora/xmb.prx" in low and low[:1] not in "#;/":
+            if xmb and not had_xmb:
+                out.append(f"vsh, {XMB_PRX}, on")
+            had_xmb = True
             continue
         if "pspforxerabora.prx" in low:
             kind = low.split(",")[0].strip()
@@ -172,6 +192,8 @@ def _edit_plugins_txt(path, report):
         out.pop()
     for k in added:
         out.append(want[k])
+    if xmb and not had_xmb:
+        out.append(f"vsh, {XMB_PRX}, on")
     _write(path, nl.join(out) + nl, enc)
     report.append(f"PLUGINS.TXT: game and pops lines {'added' if added else 'checked'}"
                   + (f", {removed} line(s) of the old plugin removed" if removed else "") + ".")
@@ -214,8 +236,10 @@ def save_recordings(plugin_dir, report, dest=None):
         report.append(f"Offline play not synced yet: {saved} recording(s) copied to this computer. They sync when you start a game with the cable.")
 
 
-def install(root, files=None, recordings=None):
-    """Install on the memory stick at root. Returns (ok, list of report lines)."""
+def install(root, files=None, recordings=None, xmb=None):
+    """Install on the memory stick at root. Returns (ok, list of report lines).
+    xmb: True = also the achievements in the XMB, False = without (and off, if they were on),
+    None = leave that part as it is (its file is renewed when it is there)."""
     report = []
     files = files or plugin_files()
     if not files:
@@ -231,7 +255,20 @@ def install(root, files=None, recordings=None):
         for src in sources:
             shutil.copyfile(src, os.path.join(dest, os.path.basename(src)))
         report.append(f"Copied pspforxerabora.prx and usbhostfs.prx to {dest}.")
-        _edit_plugins_txt(_child(sep, "PLUGINS.TXT"), report)
+        extra, there = xmb_file(files), _child(dest, XMB_FILE)
+        if xmb and not extra:
+            report.append("xmb.prx was not found next to the plugin: the achievements in the XMB are left out.")
+            xmb = None
+        if extra and (xmb or (xmb is None and os.path.isfile(there))):
+            shutil.copyfile(extra, there)
+        if xmb:                              # a start that did not get through earlier does not count any more
+            for n in ("xmb.boot", "cup.bad"):
+                p = _child(dest, n)
+                if os.path.isfile(p):
+                    os.remove(p)
+        _edit_plugins_txt(_child(sep, "PLUGINS.TXT"), report, xmb)
+        if xmb is not None:
+            report.append("Achievements in the XMB: " + ("on (Game > Achievements)." if xmb else "off."))
         for name in ("game.txt", "pops.txt"):
             p = _child(sep, name)
             if os.path.isfile(p):
@@ -251,9 +288,13 @@ def install(root, files=None, recordings=None):
 
 
 def main():
-    """psp_install.py [--lang xx] [--find] [folder]: --find only lists the PSPs found."""
+    """psp_install.py [--lang xx] [--find] [--xmb | --no-xmb] [folder]: --find only lists the PSPs found."""
     args = sys.argv[1:]
-    code = ""
+    code, xmb = "", None
+    for flag, value in (("--xmb", True), ("--no-xmb", False)):
+        if flag in args:
+            args.remove(flag)
+            xmb = value
     if "--lang" in args:
         i = args.index("--lang")
         code = args[i + 1] if i + 1 < len(args) else ""
@@ -265,6 +306,9 @@ def main():
         tr = lang.tr
     except Exception:  # noqa: BLE001  (lang.py missing: English)
         tr = None
+    if "--ask-xmb" in args:                  # the question, for the Mac's window; nothing when there is no xmb.prx
+        print(tr("inst_xmb") if tr and xmb_file() else "")
+        return 0
     if "--find" in args:
         print("\n".join(find_psp()))
         return 0
@@ -285,7 +329,13 @@ def main():
         except (ValueError, IndexError, EOFError):
             print("No PSP chosen.")
             return 1
-    ok, report = install(root)
+    if xmb is None and xmb_file() and sys.stdin.isatty():
+        question = tr("inst_xmb") if tr else "Also add your achievements to the PSP's menu (XMB)?"
+        try:
+            xmb = input(question + "\n[y/n] ").strip().lower()[:1] in ("y", "s", "j", "t", "д")
+        except EOFError:
+            pass
+    ok, report = install(root, xmb=xmb)
     if tr:
         print((tr("inst_ok") + "\n\n" + "\n".join(report[:-1])) if ok else (tr("inst_fail") + "\n\n" + "\n".join(report)))
     else:

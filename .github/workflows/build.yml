@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: ["main", "v2", "ps1", "fix-124"]
+    branches: ["main", "v2", "ps1", "fix-124", "xmb-achievements"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -18,12 +18,14 @@ jobs:
     container: ghcr.io/pspdev/pspdev:latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build pspforxerabora.prx
-        run: make
+      - name: Build pspforxerabora.prx and xmb.prx
+        run: make && make -C app
       - uses: actions/upload-artifact@v4
         with:
           name: pspforxerabora-prx
-          path: pspforxerabora.prx
+          path: |
+            pspforxerabora.prx
+            app/xmb.prx
           if-no-files-found: error
 
   test:

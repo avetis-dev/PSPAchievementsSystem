@@ -148,3 +148,30 @@ To send the developer details about how a game draws, put an empty
 `diag:` lines 20 seconds after the game starts (a few dots flash on the
 screen for half a second while it measures).
 
+## Achievements in the XMB
+
+This part (`xmb.prx`) starts together with the XMB. It writes only to the
+memory stick, never to the PSP's internal memory, so taking it away always
+brings the old XMB back.
+
+- **The PSP hangs at startup.** Turn it off and on again: after a failed start
+  the plugin leaves its trophy icon out, and after three it stays off once. Or
+  hold **START** while the PSP turns on: ARK then loads no plugins. To remove
+  it, press Install on PSP again and answer No, or delete the line with
+  `xmb.prx` from `SEPLUGINS/PLUGINS.TXT` (a card reader works too).
+- **There is no Achievements item.** It needs ARK. Check that the `vsh` line in
+  `PLUGINS.TXT` stands on a line of its own, then turn the PSP fully off (hold
+  the power switch) and on. In some regions ARK's items are in the Extras column.
+- **The list is empty, or a game is missing.** Start that game once with the
+  plugin and the cable.
+- **Some achievements show a trophy instead of their picture.** Start the game
+  once with the cable and the app from 1.3 or newer.
+- **Other icons look wrong, or USB mode does not work.** Delete `cup.rco` in
+  `SEPLUGINS/pspforxerabora/` and make an empty file named `cup.bad` there, then
+  restart the PSP. The item stays, with another icon. Please tell us about it.
+- **The screen hangs.** Wait 20 seconds: it closes by itself.
+- **PSP Go without a memory stick:** add the line by hand with `ef0:`. The item
+  has another icon there. Not tested yet.
+
+When you report a problem, attach `SEPLUGINS/pspforxerabora/xmb.log` and say
+which PSP and firmware you have (press SELECT in the XMB to see it).

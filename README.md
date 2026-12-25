@@ -47,9 +47,10 @@ without a cable or a computer.
 </p>
 
 > [!NOTE]
-> **Coming in 1.3, not in the current release yet.** It is being tested now, so
-> far on a PSP-3000 with ARK-5. Want to try it on your PSP? Join the
-> [Discord](https://discord.gg/tntaqBRgf).
+> **New in 1.3, for ARK firmware.** Install on PSP asks if you want it. So far it
+> was tested on a PSP-3000 with ARK-5. Does it work on your PSP? Tell us on
+> [Discord](https://discord.gg/tntaqBRgf). If the PSP does not start normally
+> with it, see [Help](docs/TROUBLESHOOTING.md#achievements-in-the-xmb).
 
 ## At home or on the metro
 
@@ -90,6 +91,7 @@ plugins at once will fight over the game.
 |---|---|
 | 🏆 **Real achievements** | In PSP and PS1 games, on your own RetroAchievements profile |
 | 🔔 **A banner on the PSP** | Badge, title and points at each unlock, with a short chime in PSP games |
+| 📋 **Achievements in the XMB** | All your games, progress and achievements in the PSP's own menu, without a cable |
 | 🎒 **Offline play** | The PSP records while unplugged; your achievements unlock at the next sync |
 | 🎮 **Your status** | Rich Presence on your profile and in Discord while you play plugged in |
 | 🖱️ **One app** | Windows, Mac or Linux. On Windows the xeRAbora client is in the same zip |
@@ -172,6 +174,8 @@ On the Mac, also download `xerabora-macos` from the
    It copies the plugin to `SEPLUGINS/pspforxerabora/` in the root of the
    memory stick and adds its lines to `SEPLUGINS/PLUGINS.TXT` (a backup of
    the file is kept; lines of the old plugin are removed).
+   Then it asks if you also want **your achievements in the XMB**. You can
+   change your mind later: press Install on PSP again and give the other answer.
 3. Eject the PSP safely on the computer, leave USB mode and restart the PSP.
 
 **Check:** the app says *Installed*. On the memory stick,
@@ -190,7 +194,11 @@ On the Mac, also download `xerabora-macos` from the
    pops, ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx, on
    ```
    (`ms0:/` is the root of the memory stick; the `pops` line is for PS1
-   games.) Delete any line with `PSPAchievementsNG.prx` or
+   games.) For your achievements in the XMB (ARK only), add this line too:
+   ```
+   vsh, ms0:/SEPLUGINS/pspforxerabora/xmb.prx, on
+   ```
+   Delete any line with `PSPAchievementsNG.prx` or
    `PspAchievements.prx` from the old plugin. If an older version of this
    guide made you put the plugin in `PSP/SEPLUGINS/`, move the
    `pspforxerabora` folder to `SEPLUGINS/` in the root.
@@ -236,6 +244,17 @@ The PSP log is in `ef0:/SEPLUGINS/pspforxerabora/log.txt`.
 `touch linux/logs/.test`). A test banner with a chime shows on the PSP.
 Achievements now unlock on your profile and on the PSP screen. **Stop**
 turns everything off.
+
+### Your achievements in the XMB
+
+Open **Game → Achievements**. ✕ opens a game or an achievement (○ on Japanese
+consoles), ○ goes back, □ switches between all, unlocked and locked, and
+left and right jump by five.
+
+A game appears after you have started it once with the plugin and the cable,
+and is brought up to date each time you do that again. What you earned offline
+is marked *waiting for sync* until then. The pictures of games stay, also when
+you delete the game.
 
 ### Updating from an older version
 

@@ -132,6 +132,49 @@ def test_installer_keeps_other_lines():
         shutil.rmtree(d)
 
 
+def test_installer_xmb():
+    """The XMB part: on, kept by a plain update, off again; other vsh lines stay."""
+    d = tempfile.mkdtemp()
+    try:
+        src = os.path.join(d, "zip")
+        os.makedirs(src)
+        for n in psp_install.FILES + (psp_install.XMB_FILE,):
+            with open(os.path.join(src, n), "wb") as f:
+                f.write(n.encode())
+        stick = os.path.join(d, "stick")
+        sep = os.path.join(stick, "SEPLUGINS")
+        os.makedirs(sep)
+        txt, prx = os.path.join(sep, "PLUGINS.TXT"), os.path.join(sep, "pspforxerabora", "xmb.prx")
+        with open(txt, "w", newline="") as f:
+            f.write("vsh, ms0:/SEPLUGINS/other.prx, on")            # no line end
+        line = "vsh, ms0:/SEPLUGINS/pspforxerabora/xmb.prx, on"
+
+        def lines():
+            with open(txt, newline="") as f:
+                return f.read().replace("\r\n", "\n").split("\n")
+
+        assert psp_install.install(stick, src)[0] and line not in lines() and not os.path.exists(prx)
+        for _ in range(2):
+            assert psp_install.install(stick, src, xmb=True)[0]
+            assert lines().count(line) == 1 and os.path.isfile(prx), lines()
+        open(os.path.join(os.path.dirname(prx), "xmb.boot"), "w").close()
+        with open(prx, "w") as f:
+            f.write("older")
+        assert psp_install.install(stick, src)[0] and lines().count(line) == 1
+        with open(prx) as f:
+            assert f.read() == "xmb.prx"
+        assert psp_install.install(stick, src, xmb=True)[0] and not os.path.exists(os.path.join(os.path.dirname(prx), "xmb.boot"))
+        with open(txt, "a", newline="") as f:
+            f.write("vsh, ms0:/seplugins/PSPforxerabora/XMB.prx, off\n")
+        assert psp_install.install(stick, src, xmb=True)[0] and sum("xmb.prx" in x.lower() for x in lines()) == 1
+        assert psp_install.install(stick, src, xmb=False)[0]
+        assert not any("xmb.prx" in x.lower() for x in lines()) and lines()[0] == "vsh, ms0:/SEPLUGINS/other.prx, on", lines()
+        os.remove(os.path.join(src, "xmb.prx"))                       # a copy of the app without it
+        assert psp_install.install(stick, src, xmb=True)[0] and not any("xmb.prx" in x for x in lines())
+    finally:
+        shutil.rmtree(d)
+
+
 def test_install_saves_recordings():
     """Unsynced play is copied to the computer, stays on the PSP, and syncs only once."""
     d = tempfile.mkdtemp()

@@ -41,7 +41,8 @@ def main(binary):
     blob = rb.build_set_file("0123456789abcdef0123456789abcdef", achs, {1004},
                              badge_fn=lambda name: bytes([int(name)]) * 6912)
     badges_at = struct.unpack_from("<I", blob, 12)[0]
-    assert blob[badges_at] == 1 and blob[badges_at + 6912] == 2, "badges in record order, none for unlocked ones"
+    assert blob[badges_at] == 1 and blob[badges_at + 6912] == 2, "badges the game still needs come first"
+    assert len(blob) == badges_at + 4 * 6912 and blob[badges_at + 3 * 6912] == 4, "then those of unlocked ones, for the XMB"
 
     with tempfile.NamedTemporaryFile(suffix=".set", delete=False) as f:
         f.write(blob)

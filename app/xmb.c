@@ -357,7 +357,7 @@ int module_start(SceSize args, void* argp) {
   }
   snprintf(p, sizeof(p), "%s/xmb.log", s_dir);
   sceIoRemove(p);
-  say("=== Achievements in the XMB, 1.3.0-beta1, firmware %x\n", sceKernelDevkitVersion());
+  say("=== Achievements in the XMB, 1.3.0, firmware %x\n", sceKernelDevkitVersion());
   snprintf(p, sizeof(p), "%s/xmb.boot", s_dir);
   memset(&st, 0, sizeof(st));
   if (sceIoGetstat(p, &st) >= 0 && st.st_size >= 3) {

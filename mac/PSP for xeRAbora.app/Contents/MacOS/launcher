@@ -22,7 +22,7 @@ case "$LANG_CODE" in
     T_STARTED="Pronto. Conecte o PSP pelo cabo e inicie um jogo."
     T_MAIN="PSP for xeRAbora está funcionando.\n\n1. Conecte o PSP pelo cabo USB.\n2. Inicie um jogo.\n\nOs avisos chegam como notificações: PSP conectado, jogo encontrado, conquista desbloqueada.\n\nPara desligar tudo, clique em «Parar»."
     T_LOG="Registro"; T_TEST="Testar notificação"; T_STOP="Parar"
-    T_INSTALL="Instalar no PSP"; T_MORE="Mais…"; T_CANCEL="Cancelar"
+    T_INSTALL="Instalar no PSP"; T_MORE="Mais…"; T_CANCEL="Cancelar"; T_YES="Sim"; T_NO="Não"
     T_INST_PICK="Escolha o seu PSP (no modo USB):"
     T_BRIDGE_DIED="A ponte parou inesperadamente. Detalhes: pasta mac/logs, arquivo bridge.log"
     T_STOPPED="Parado." ;;
@@ -36,7 +36,7 @@ case "$LANG_CODE" in
     T_STARTED="Listo. Conecta la PSP con el cable e inicia un juego."
     T_MAIN="PSP for xeRAbora está funcionando.\n\n1. Conecta la PSP con el cable USB.\n2. Inicia un juego.\n\nLos avisos llegan como notificaciones: PSP conectada, juego encontrado, logro desbloqueado.\n\nPara apagarlo todo, pulsa «Detener»."
     T_LOG="Registro"; T_TEST="Probar notificación"; T_STOP="Detener"
-    T_INSTALL="Instalar en la PSP"; T_MORE="Más…"; T_CANCEL="Cancelar"
+    T_INSTALL="Instalar en la PSP"; T_MORE="Más…"; T_CANCEL="Cancelar"; T_YES="Sí"; T_NO="No"
     T_INST_PICK="Elige tu PSP (en modo USB):"
     T_BRIDGE_DIED="El puente se detuvo inesperadamente. Detalles: carpeta mac/logs, archivo bridge.log"
     T_STOPPED="Detenido." ;;
@@ -50,7 +50,7 @@ case "$LANG_CODE" in
     T_STARTED="Запущено. Подключи PSP кабелем и запусти игру."
     T_MAIN="PSP for xeRAbora работает.\n\n1. Подключи PSP кабелем USB.\n2. Запусти игру.\n\nСобытия придут уведомлениями: PSP подключена, игра найдена, достижение открыто.\n\nЧтобы всё выключить, нажми «Остановить»."
     T_LOG="Журнал"; T_TEST="Тест уведомления"; T_STOP="Остановить"
-    T_INSTALL="Установить на PSP"; T_MORE="Ещё…"; T_CANCEL="Отмена"
+    T_INSTALL="Установить на PSP"; T_MORE="Ещё…"; T_CANCEL="Отмена"; T_YES="Да"; T_NO="Нет"
     T_INST_PICK="Выбери свою PSP (в USB-режиме):"
     T_BRIDGE_DIED="Мост неожиданно остановился. Подробности: папка mac/logs, файл bridge.log"
     T_STOPPED="Остановлено." ;;
@@ -65,7 +65,7 @@ case "$LANG_CODE" in
     T_STARTED="Ready. Plug in the PSP and start a game."
     T_MAIN="PSP for xeRAbora is running.\n\n1. Plug in the PSP with a USB cable.\n2. Start a game.\n\nEvents arrive as notifications: PSP connected, game found, achievement unlocked.\n\nTo turn everything off, press Stop."
     T_LOG="Log"; T_TEST="Test notification"; T_STOP="Stop"
-    T_INSTALL="Install on PSP"; T_MORE="More…"; T_CANCEL="Cancel"
+    T_INSTALL="Install on PSP"; T_MORE="More…"; T_CANCEL="Cancel"; T_YES="Yes"; T_NO="No"
     T_INST_PICK="Choose your PSP (in USB mode):"
     T_BRIDGE_DIED="The bridge stopped unexpectedly. Details: folder mac/logs, file bridge.log"
     T_STOPPED="Stopped." ;;
@@ -160,7 +160,14 @@ while true; do
         PICK=$(osascript -e "choose from list {$ITEMS} with title \"$TITLE\" with prompt \"$T_INST_PICK\" OK button name \"$T_INSTALL\" cancel button name \"$T_CANCEL\" default items {\"$FIRST\"}" 2>/dev/null)
         if [ -n "$PICK" ] && [ "$PICK" != "false" ]; then
           ONE="$(printf '%s\n' "$LIST" | awk -F'\t' -v d="$PICK" '$2 == d {print $1; exit}')"
-          RES="$(python3 psp_install.py --lang "$LANG_CODE" "$ONE" 2>&1 | sed 's/"/\\"/g')"
+          XMB=""
+          ASK="$(python3 psp_install.py --lang "$LANG_CODE" --ask-xmb 2>/dev/null | sed 's/"/\\"/g')"
+          if [ -n "$ASK" ]; then
+            A=$(osascript -e "button returned of (display dialog \"$ASK\" buttons {\"$T_NO\", \"$T_YES\"} with title \"$TITLE\")" 2>/dev/null)
+            [ "$A" = "$T_YES" ] && XMB="--xmb"
+            [ "$A" = "$T_NO" ] && XMB="--no-xmb"
+          fi
+          RES="$(python3 psp_install.py --lang "$LANG_CODE" $XMB "$ONE" 2>&1 | sed 's/"/\\"/g')"
           osascript -e "display dialog \"$RES\" buttons {\"OK\"} default button \"OK\" with title \"$TITLE\"" >/dev/null 2>&1
         fi
       fi ;;

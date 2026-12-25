@@ -213,7 +213,8 @@ class App:
             if not roots or not sel:
                 return
             root = roots[sel[0]]
-            ok, report = psp_install.install(root)
+            xmb = messagebox.askyesno(APP, tr("inst_xmb"), parent=win) if psp_install.xmb_file() else None
+            ok, report = psp_install.install(root, xmb=xmb)
             print("Install on PSP: " + " | ".join(report))
             win.destroy()
             if ok:

@@ -1177,14 +1177,18 @@ def set_achievements(game):
 def build_set_file(game_hash, achs, unlocked, badge_fn=badge_pixels):
     """The .set file the PSP reads (format: src/offline_ach.h)."""
     records, badges = b"", []
+    # badges for all: the unlocked ones are shown in the XMB. What the game still needs comes first.
+    order = sorted(achs, key=lambda a: int(a["ID"]) in unlocked)
+    number = {}
+    for a in order:
+        rgb = badge_fn(a.get("BadgeName"))
+        if rgb is not None and len(rgb) == BADGE_SIZE * BADGE_SIZE * 3:
+            badges.append(rgb)
+            number[int(a["ID"])] = len(badges)
     for a in achs:
         aid = int(a["ID"])
         done = aid in unlocked
-        rgb = None if done else badge_fn(a.get("BadgeName"))
-        badge = 0
-        if rgb is not None and len(rgb) == BADGE_SIZE * BADGE_SIZE * 3:
-            badges.append(rgb)
-            badge = len(badges)
+        badge = number.get(aid, 0)
         t = (a.get("Title") or "").encode("utf-8")[:200] + b"\0"
         d = (a.get("Description") or "").encode("utf-8")[:300] + b"\0"
         m = a["MemAddr"].encode("ascii", "replace") + b"\0"

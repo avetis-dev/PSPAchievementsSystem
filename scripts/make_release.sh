@@ -10,14 +10,16 @@ VERSION="${1:?usage: make_release.sh <version>}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 [ -f "$ROOT/pspforxerabora.prx" ] || { echo "build the plugin first (make)"; exit 1; }
+[ -f "$ROOT/app/xmb.prx" ] || { echo "build the XMB part first (make -C app)"; exit 1; }
 
 # common part: the SEPLUGINS folder, licenses, a short README
 common() {  # <folder> <system> <steps>
   local out="$1"
   mkdir -p "$out/SEPLUGINS/pspforxerabora"
-  cp "$ROOT/pspforxerabora.prx" "$ROOT/third_party/psplink/usbhostfs.prx" "$out/SEPLUGINS/pspforxerabora/"
+  cp "$ROOT/pspforxerabora.prx" "$ROOT/third_party/psplink/usbhostfs.prx" "$ROOT/app/xmb.prx" "$out/SEPLUGINS/pspforxerabora/"
   cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY.md" "$out/"
   cp "$ROOT/third_party/psplink/LICENSE" "$out/LICENSE-PSPLINK.txt"
+  cp "$ROOT/app/OFL-MPLUS1p.txt" "$out/LICENSE-MPLUS1p.txt"
   cat > "$out/README.txt" <<EOF
 PSP for xeRAbora $VERSION for $2
 RetroAchievements on a real PSP, through the xeRAbora client.
@@ -33,6 +35,11 @@ It does steps 1 and 2 for you.
      game, ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx, on
    For PS1 games (EBOOT.PBP), add this line too:
      pops, ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx, on
+   For your achievements in the XMB (ARK only; new, so far tested on a
+   PSP-3000 with ARK-5), add:
+     vsh, ms0:/SEPLUGINS/pspforxerabora/xmb.prx, on
+   If the PSP then does not start normally, hold START while turning it on
+   and delete that line.
 $3
 
 Full guide: https://github.com/avetis-dev/PSPAchievementsSystem

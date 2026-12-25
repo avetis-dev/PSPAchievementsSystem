@@ -109,6 +109,12 @@ STRINGS = {
         "es": "¿Instalar el plugin en la tarjeta de memoria de la PSP {drive}?\n\nCopia el plugin en SEPLUGINS/pspforxerabora y añade sus líneas a SEPLUGINS/PLUGINS.TXT (se guarda una copia de seguridad).",
         "ru": "Установить плагин на карту памяти PSP {drive}?\n\nПлагин будет скопирован в SEPLUGINS/pspforxerabora, а его строки добавлены в SEPLUGINS/PLUGINS.TXT (резервная копия сохранится).",
     },
+    "inst_xmb": {
+        "en": "Also add your achievements to the PSP's menu (XMB)?\n\nA new Achievements item in the Game column shows all your games and achievements.\n\nIt needs ARK firmware and is new: so far it was tested on a PSP-3000 with ARK-5. If the PSP does not start normally afterwards, hold START while turning it on, then install again and answer No.",
+        "pt": "Adicionar também as conquistas ao menu do PSP (XMB)?\n\nUm novo item Achievements na coluna Jogo mostra todos os seus jogos e conquistas.\n\nPrecisa do firmware ARK e é novidade: até agora foi testado em um PSP-3000 com ARK-5. Se depois o PSP não iniciar normalmente, segure START ao ligá-lo, instale de novo e responda Não.",
+        "es": "¿Añadir también tus logros al menú de la PSP (XMB)?\n\nUn nuevo elemento Achievements en la columna Juego muestra todos tus juegos y logros.\n\nNecesita el firmware ARK y es nuevo: hasta ahora se probó en una PSP-3000 con ARK-5. Si después la PSP no arranca bien, mantén START al encenderla, instala otra vez y responde No.",
+        "ru": "Добавить достижения и в меню PSP (XMB)?\n\nВ колонке «Игра» появится пункт Achievements: все твои игры и достижения.\n\nНужна прошивка ARK. Это новинка: пока она проверена на PSP-3000 с ARK-5. Если после этого PSP не включится как обычно, держи START при включении, потом установи ещё раз и ответь «Нет».",
+    },
     "inst_ok": {
         "en": "Installed! Now eject the PSP safely, leave USB mode and restart the PSP. Then start a game.",
         "pt": "Instalado! Agora ejete o PSP com segurança, saia do modo USB e reinicie o PSP. Depois inicie um jogo.",
