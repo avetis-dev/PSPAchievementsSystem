@@ -42,7 +42,7 @@
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.2.3"
+#define VERSION_STR "1.2.4"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -130,10 +130,16 @@ static volatile unsigned s_savedata_end;   /* when it was shut down */
 static int (*s_orig_sd_init)(void*);
 static int (*s_orig_sd_shut)(void);
 
+static volatile int s_ms_ops;              /* our writes under way right now */
+static volatile unsigned s_savedata_start;
+
 static int sd_init_hook(void* params)
 {
-  int before = s_savedata, rc;
-  s_savedata = 1;
+  int before = s_savedata, rc, i;
+  s_savedata_start = sceKernelGetSystemTimeLow();
+  s_savedata = 1;           /* no new write of ours starts from here on */
+  for (i = 0; i < 200 && s_ms_ops > 0; i++)
+    sceKernelDelayThread(10 * 1000);        /* one may be half done: let it finish, 2 s at most */
   rc = s_orig_sd_init(params);
   if (rc < 0)
     s_savedata = before;    /* it did not start: nothing will ever shut it down */
@@ -154,10 +160,33 @@ static int ms_busy(void)
   return s_savedata || (s_savedata_end && sceKernelGetSystemTimeLow() - s_savedata_end < 3u * 1000 * 1000);
 }
 
-static void wait_ms_free(void)
+/* Around every change we make on the memory stick. ms_try() is 0 while the game
+ * saves; ms_begin() waits for the end of it, so never call it in the frame loop. */
+static const char* volatile s_ms_what = "nothing";   /* the last one, for the report */
+
+static int ms_try(const char* what)
 {
-  while (ms_busy())
+  unsigned intr = pspSdkDisableInterrupts();
+  int ok = !ms_busy();
+  if (ok) {
+    s_ms_ops++;
+    s_ms_what = what;
+  }
+  pspSdkEnableInterrupts(intr);
+  return ok;
+}
+
+static void ms_begin(const char* what)
+{
+  while (!ms_try(what))
     sceKernelDelayThread(100 * 1000);
+}
+
+static void ms_end(void)
+{
+  unsigned intr = pspSdkDisableInterrupts();
+  s_ms_ops--;
+  pspSdkEnableInterrupts(intr);
 }
 
 static int hook_savedata(void)
@@ -183,7 +212,7 @@ static void log_flush(void)
   SceUID fd;
   int n;
 
-  if (ms_busy() || s_log_len == 0)
+  if (s_log_len == 0 || !ms_try("log"))
     return;               /* keep the lines; they go out after the save */
   if (s_log_sema >= 0)
     sceKernelWaitSema(s_log_sema, 1, NULL);
@@ -201,6 +230,7 @@ static void log_flush(void)
   }
   if (s_log_sema >= 0)
     sceKernelSignalSema(s_log_sema, 1);
+  ms_end();
 }
 
 /* the log only ever grew: past 256 KB it starts over, the last one is kept */
@@ -1359,10 +1389,11 @@ static int writer_thread(SceSize args, void* argp)
   for (;;) {
     int w;
     sceKernelWaitSema(s_write_sema, 1, NULL);
-    wait_ms_free();   /* the game is saving: the buffers wait (frames may drop) */
     for (w = 0; w < 2; w++) {
       if (s_job_which[w] == w) {
+        ms_begin("recording");   /* the game is saving: the buffers wait (frames may drop) */
         write_recording(s_job_data[w], s_job_len[w]);
+        ms_end();
         s_job_which[w] = -1;
         rec_buffer_done(w);
       }
@@ -1490,12 +1521,16 @@ static int io_thread(SceSize args, void* argp)
         continue;
       }
       if (s_io_shown) {
+        ms_begin("shown list");
         io_shown();
+        ms_end();
         s_io_shown = 0;
       }
       if (s_io_list) {
         s_io_list = 0;
+        ms_begin("watch list");
         save_list_cache();
+        ms_end();
       }
       if (s_io_log) {
         s_io_log = 0;
@@ -1832,41 +1867,55 @@ static int set_copy_thread(SceSize args, void* argp)
 {
   char src[96], dst[96];
   uint8_t* buf;
-  SceUID in, out;
+  SceUID in, out = -1;
   uint32_t copied = 0;
-  int n, ok = 1;
+  int n = 0, ok = 0, flags = PSP_O_TRUNC;
 
   (void)args; (void)argp;
   sprintf(src, "host0:/sets/%s.set", s_set_hash);
   sprintf(dst, "%s/sets/%s.set", s_dir, s_set_hash);
-  wait_ms_free();
   s_set_step = s_set_rc = 0;
   buf = (uint8_t*)rec_alloc(16 * 1024);
   in = sceIoOpen(src, PSP_O_RDONLY, 0);
-  /* straight over the old file: a copy cut short fails the size check when the
-     cards start, and the next connection writes it again */
-  out = -1;
   if (!buf)
     s_set_step = 1;                          /* no memory for the copy buffer */
   else if (in < 0)
     s_set_step = 2, s_set_rc = in;           /* the computer's file did not open */
-  else if ((out = sceIoOpen(dst, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777)) < 0)
-    s_set_step = 3, s_set_rc = out;          /* the memory stick file did not open */
-  if (out < 0) {
-    ok = 0;
-  } else {
-    while ((n = sceIoRead(in, buf, 16 * 1024)) > 0) {
-      int w = sceIoWrite(out, buf, n);
-      if (w != n) {
-        s_set_step = 4, s_set_rc = w;        /* writing to the memory stick failed */
+  else
+    ok = 1;
+  /* straight over the old file: a copy cut short fails the size check when the
+     cards start, and the next connection writes it again */
+  while (ok && (n = sceIoRead(in, buf, 16 * 1024)) > 0) {
+    int w;
+    if (out < 0) {
+      ms_begin("achievement set");           /* not while the game saves */
+      if (flags == PSP_O_TRUNC)
+        make_dirs();
+      out = sceIoOpen(dst, PSP_O_WRONLY | PSP_O_CREAT | flags, 0777);
+      flags = PSP_O_APPEND;
+      if (out < 0) {
+        ms_end();
+        s_set_step = 3, s_set_rc = out;      /* the memory stick file did not open */
         ok = 0;
         break;
       }
-      copied += n;
-      sceKernelDelayThread(1000);   /* let the game breathe */
-      wait_ms_free();               /* a save may have started meanwhile */
     }
+    w = sceIoWrite(out, buf, n);
+    if (w != n) {
+      s_set_step = 4, s_set_rc = w;          /* writing to the memory stick failed */
+      ok = 0;
+    }
+    copied += n;
+    if (ms_busy()) {                         /* the game wants to save: hand it the stick */
+      sceIoClose(out);
+      out = -1;
+      ms_end();
+    }
+    sceKernelDelayThread(1000);              /* let the game breathe */
+  }
+  if (out >= 0) {
     sceIoClose(out);
+    ms_end();
   }
   if (in >= 0)
     sceIoClose(in);
@@ -1879,11 +1928,40 @@ static int set_copy_thread(SceSize args, void* argp)
   if (ok) {
     /* the new set already knows what was unlocked: start the shown list over */
     sprintf(dst, "%s/sets/%s.shown", s_dir, s_set_hash);
+    ms_begin("shown list");
     sceIoRemove(dst);
+    ms_end();
   }
   s_set_done = ok ? copied : 0xFFFFFFFFu;
   s_set_busy = 0;
   return sceKernelExitDeleteThread(0);
+}
+
+/* Tells the computer when the memory stick is held up. The log cannot: it is on
+ * that memory stick (God of War: Chains of Olympus froze with an empty log). */
+static void ms_report(void)
+{
+  static unsigned last, stuck_since;
+  static int was_open;
+  unsigned now = sceKernelGetSystemTimeLow();
+  char msg[128];
+  int open = s_savedata, ops = s_ms_ops;
+
+  if (ops <= 0 || !stuck_since)
+    stuck_since = now;
+  if (open != was_open) {
+    sprintf(msg, "the game %s its save screen", open ? "opened" : "closed");
+  } else if (now - last > 10u * 1000 * 1000 &&
+             ((open && now - s_savedata_start > 10u * 1000 * 1000) || now - stuck_since > 5u * 1000 * 1000)) {
+    sprintf(msg, "memory stick held up: save screen %s for %u s; our writes under way: %d for %u s (last: %s)",
+            open ? "open" : "closed", open ? (now - s_savedata_start) / 1000000 : 0,
+            ops, (now - stuck_since) / 1000000, s_ms_what);
+  } else {
+    return;
+  }
+  was_open = open;
+  last = now;
+  agent_send("NOTE", msg, (uint32_t)strlen(msg));
 }
 
 /* called by the session loop each frame: start a copy, report a finished one */
@@ -1892,7 +1970,6 @@ static void set_sync_step(void)
   if (s_set_pending && !s_set_busy) {
     SceUID t;
     s_set_pending = 0;
-    make_dirs();
     s_set_busy = 1;
     s_set_done = 0;
     t = sceKernelCreateThread("PSPforxeRAboraSet", set_copy_thread, 0x60, 0x2000, 0, NULL);
@@ -2099,7 +2176,9 @@ static void upload_recordings(void)
     if (in >= 0) sceIoClose(in);
     if (out >= 0) sceIoClose(out);
     if (ok && sceIoRename(part, dst) >= 0) {
+      ms_begin("sent recording");
       keep_sent(src);
+      ms_end();
       sent++;
       log_line("uploaded to the Mac: ", e.d_name);
     } else {
@@ -2109,8 +2188,11 @@ static void upload_recordings(void)
   }
   sceIoDclose(dir);
   rec_free(buf);
-  if (sent)
+  if (sent) {
+    ms_begin("old recordings");
     prune_sent();
+    ms_end();
+  }
   log_flush();
   if (sent)
     notice_push_info("RETROACHIEVEMENTS - SYNC", "Offline play sent to your Mac",
@@ -2147,6 +2229,7 @@ static void session(SceUID thid)
   for (;;) {
     poll_rx();
     set_sync_step();
+    ms_report();
     if (s_log_len > 0)
       log_later(); /* e.g. an unlock line from agent_on_unlock() */
 
