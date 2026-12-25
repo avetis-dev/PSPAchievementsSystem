@@ -889,7 +889,11 @@ class Bridge:
             elif tag in ("WLAK", "WLOK", "WLER") and self.wl_waiting is not None:
                 self.wl_waiting.put((tag, p))
             elif tag == "SETK":
-                log(f"✅ Offline cards: the PSP saved the set ({p.decode('ascii', 'replace')}).")
+                answer = p.decode("ascii", "replace")
+                log(f"⚠️  Offline cards: the PSP could not save the set ({answer})." if answer.startswith("failed")
+                    else f"✅ Offline cards: the PSP saved the set ({answer}).")
+            elif tag == "NOTE":
+                log(f"[PSP] {p.decode('ascii', 'replace')}")
 
             if self.streaming and time.time() - last_discord >= 30:
                 threading.Thread(target=discord_update, args=(self,), daemon=True).start()
