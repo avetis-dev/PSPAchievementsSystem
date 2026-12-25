@@ -1,0 +1,11 @@
+TARGET = panel_test
+ASFLAGS =
+TEST  ?= main
+OBJS   = test_$(TEST).o test_keys.o panel.o sets.o covers.o xio.o fonts.o icon.o icon_data.o rlz.o
+CFLAGS = -O2 -G0 -Wall -Wno-format -DAPP_TEST -include xio.h
+LIBS   = -lz -lpspsdk -lpsprtc -lpsppower -lpsputility
+EXTRA_TARGETS   = EBOOT.PBP
+PSP_EBOOT_TITLE = Panel test
+BUILD_PRX = 1
+PSPSDK = $(shell psp-config --pspsdk-path)
+include $(PSPSDK)/lib/build.mak

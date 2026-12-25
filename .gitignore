@@ -35,3 +35,10 @@ deps/
 logs/
 host0/
 test_hash_ps1
+
+# The XMB app
+app/*.o
+app/*.elf
+app/*.prx
+app/PARAM.SFO
+app/EBOOT.PBP

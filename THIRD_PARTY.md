@@ -12,6 +12,9 @@ projects, and thanks every one of them.
 | [Cygwin](https://cygwin.com) | `cygwin1.dll`, which runs `usbhostfs_pc.exe` on Windows; source at cygwin.com | LGPL 3 |
 | [Python](https://python.org), Tcl/Tk and [PyInstaller](https://pyinstaller.org) | `PSP for xeRAbora.exe` is the bridge and its window, packed into one file | PSF license; Tcl/Tk BSD-style; PyInstaller's bootloader exception |
 | [Inter](https://rsms.me/inter/) by Rasmus Andersson | The typeface of the unlock banner, rendered to bitmaps in `src/font_data.c` by `tools/make_fonts.py` | SIL Open Font License 1.1, https://openfontlicense.org |
+| [M PLUS 1p](https://github.com/google/fonts/tree/main/ofl/mplus1p) by The M+ Project Authors | The typeface of the achievements screen in the XMB, rendered to bitmaps in `app/fonts.c` by `tools/make_xmb_fonts.py` | SIL Open Font License 1.1, `app/OFL-MPLUS1p.txt` |
+| [zlib](https://zlib.net) | Unpacks the games' icons and packs the trophy icon, linked into `xmb.prx` | zlib license |
+| [ARK](https://github.com/PSP-Arkfive/ARK-5) (XmbControl, by Total_Noob, Frostegater and the ARK team) and [RCOMage](https://github.com/kakaroto/RCOMage) by ZiNgA BuRgA | No code of theirs is here. Reading them showed how items are added to the XMB and how its icon file is built. Thank you! | GPL 3; LGPL 2.1 |
 | [PSPSDK / pspdev](https://github.com/pspdev) | The toolchain that builds the plugin | BSD and others |
 
 Achievement data, titles and badges come from
