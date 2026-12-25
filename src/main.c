@@ -38,10 +38,11 @@
 #include "record.h"
 #include "offline_ach.h"
 #include "psp_libc.h"
+#include "mem_load.h"
 
 PSP_MODULE_INFO("PSPforxeRAbora", 0x1007, 1, 0);
 
-#define VERSION_STR "1.2.2"
+#define VERSION_STR "1.2.3"
 
 #define DISC_SFO   "disc0:/PSP_GAME/PARAM.SFO"
 #define DISC_EBOOT "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
@@ -72,13 +73,46 @@ static int s_ps1;
 static ra_ps1_info s_ps1_info;
 static uint8_t s_tx[4096] __attribute__((aligned(64))); /* header + payload in one USB write */
 
+/* ---------------- our folder ----------------
+ * ms0:/SEPLUGINS/pspforxerabora, or the same on ef0: (the PSP Go's internal
+ * storage) when the plugin is only there. */
+static char s_dir[] = "ms0:/SEPLUGINS/pspforxerabora";
+
+static int file_exists(const char* path)
+{
+  SceUID fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+  if (fd < 0)
+    return 0;
+  sceIoClose(fd);
+  return 1;
+}
+
+static void find_dir(void)
+{
+  if (!file_exists("ms0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx") &&
+      file_exists("ef0:/SEPLUGINS/pspforxerabora/pspforxerabora.prx"))
+    memcpy(s_dir, "ef0", 3);
+}
+
+/* an option: an empty file with this name in our folder */
+static int option(const char* name)
+{
+  char path[96];
+  sprintf(path, "%s/%s", s_dir, name);
+  return file_exists(path);
+}
+
 /* ---------------- log file ---------------- */
+
+static SceUID s_log_sema = -1;   /* one log write at a time */
 
 static void log_str(const char* s)
 {
+  unsigned intr = pspSdkDisableInterrupts();   /* several threads write log lines */
   while (*s && s_log_len < (int)sizeof(s_log) - 1)
     s_log[s_log_len++] = *s++;
   s_log[s_log_len] = '\0';
+  pspSdkEnableInterrupts(intr);
 }
 
 static void log_line(const char* key, const char* value)
@@ -98,8 +132,12 @@ static int (*s_orig_sd_shut)(void);
 
 static int sd_init_hook(void* params)
 {
+  int before = s_savedata, rc;
   s_savedata = 1;
-  return s_orig_sd_init(params);
+  rc = s_orig_sd_init(params);
+  if (rc < 0)
+    s_savedata = before;    /* it did not start: nothing will ever shut it down */
+  return rc;
 }
 
 static int sd_shut_hook(void)
@@ -135,47 +173,69 @@ static int hook_savedata(void)
   return 1;
 }
 
+/* Writes the log now. In the frame loop use log_later(): a memory stick write
+ * takes long enough to lose frames. */
 static void log_flush(void)
 {
-  static const char* paths[] = { "ms0:/SEPLUGINS/pspforxerabora/log.txt", "ef0:/SEPLUGINS/pspforxerabora/log.txt" };
-  int i;
-  if (ms_busy())
+  static char out[sizeof(s_log)];
+  char path[96];
+  unsigned intr;
+  SceUID fd;
+  int n;
+
+  if (ms_busy() || s_log_len == 0)
     return;               /* keep the lines; they go out after the save */
-  for (i = 0; i < 2; i++) {
-    SceUID fd = sceIoOpen(paths[i], PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
-    if (fd >= 0) {
-      sceIoWrite(fd, s_log, s_log_len);
-      sceIoClose(fd);
-      break;
-    }
-  }
+  if (s_log_sema >= 0)
+    sceKernelWaitSema(s_log_sema, 1, NULL);
+  intr = pspSdkDisableInterrupts();
+  n = s_log_len;
+  memcpy(out, s_log, n);
   s_log_len = 0;
   s_log[0] = '\0';
+  pspSdkEnableInterrupts(intr);
+  sprintf(path, "%s/log.txt", s_dir);
+  fd = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
+  if (fd >= 0) {
+    sceIoWrite(fd, out, n);
+    sceIoClose(fd);
+  }
+  if (s_log_sema >= 0)
+    sceKernelSignalSema(s_log_sema, 1);
+}
+
+/* the log only ever grew: past 256 KB it starts over, the last one is kept */
+#define LOG_MAX_BYTES (256 * 1024)
+static void rotate_log(void)
+{
+  char path[96], old[96];
+  SceIoStat st;
+  sprintf(path, "%s/log.txt", s_dir);
+  sprintf(old, "%s/log.old.txt", s_dir);
+  memset(&st, 0, sizeof(st));
+  if (sceIoGetstat(path, &st) >= 0 && st.st_size > LOG_MAX_BYTES) {
+    sceIoRemove(old);
+    sceIoRename(path, old);
+  }
 }
 
 /* ---------------- platform hooks for agent.c ---------------- */
 
-int agent_mem_read(uint32_t ra_addr, uint8_t* dst, uint32_t n)
+/* The PSP address of n bytes at an RA address, or 0 when they are not readable. */
+static const volatile uint8_t* ra_ptr(uint32_t ra_addr, uint32_t n)
 {
-  const volatile uint8_t* src;
-  uint32_t i;
-
-  /* Pointer chains in PSP sets often add an offset to a raw game pointer
-   * (0x08xxxxxx / 0x09xxxxxx) without masking it: emulators read such an
-   * address as a PSP address. Do the same: an address with bit 27 set is
-   * already a PSP address (cached, uncached 0x48.. or kernel 0x88.. mirror). */
   if (s_ps1) {
     /* PS1 RAM only; the scratchpad (RA 0x200000) is not mapped yet */
     if (n == 0 || n > 16 || ra_addr >= PS1_RAM_SIZE || n > PS1_RAM_SIZE - ra_addr) {
       s_rejected++;
       return 0;
     }
-    src = (const volatile uint8_t*)(PS1_RAM + ra_addr);
-    for (i = 0; i < n; i++)
-      dst[i] = src[i];
-    return 1;
+    return (const volatile uint8_t*)(PS1_RAM + ra_addr);
   }
 
+  /* Pointer chains in PSP sets often add an offset to a raw game pointer
+   * (0x08xxxxxx / 0x09xxxxxx) without masking it: emulators read such an
+   * address as a PSP address. Do the same: an address with bit 27 set is
+   * already a PSP address (cached, uncached 0x48.. or kernel 0x88.. mirror). */
   if (ra_addr & 0x08000000u)
     ra_addr = (ra_addr & 0x3FFFFFFFu) - 0x08000000u;
 
@@ -184,13 +244,26 @@ int agent_mem_read(uint32_t ra_addr, uint8_t* dst, uint32_t n)
     s_rejected++;
     return 0;
   }
+  /* RA address 0 = PSP 0x08000000 (rcheevos rc_consoleinfo.c, PSP memory map) */
+  return (const volatile uint8_t*)(0x08000000u + ra_addr);
+}
 
-  /* RA address 0 = PSP 0x08000000 (rcheevos rc_consoleinfo.c, PSP memory map).
-   * Byte reads: sets use addresses that a wider load would fault on. */
-  src = (const volatile uint8_t*)(0x08000000u + ra_addr);
+int agent_mem_read(uint32_t ra_addr, uint8_t* dst, uint32_t n)
+{
+  /* Byte reads: sets use addresses that a wider load would fault on. */
+  const volatile uint8_t* src = ra_ptr(ra_addr, n);
+  uint32_t i;
+  if (!src)
+    return 0;
   for (i = 0; i < n; i++)
     dst[i] = src[i];
   return 1;
+}
+
+uint32_t agent_mem_peek(uint32_t ra_addr, uint32_t n)
+{
+  const volatile uint8_t* src = ra_ptr(ra_addr, n);
+  return src ? mem_load(src, n) : 0;
 }
 
 int agent_send(const char tag[4], const void* payload, uint32_t len)
@@ -255,7 +328,7 @@ void agent_on_unlock(uint32_t id, uint32_t points, const char* title, const char
 {
   notice_push(id, points, title, desc);
   chime();
-  sprintf(s_line, "achievement unlocked: id %u, %u points, %s\r\n", (unsigned)id, (unsigned)points, title);
+  snprintf(s_line, sizeof(s_line), "achievement unlocked: id %u, %u points, %.150s\r\n", (unsigned)id, (unsigned)points, title);
   log_str(s_line);
 }
 
@@ -518,25 +591,10 @@ static void start_diag(void)
 {
   SceUID th;
   hook_ge();
-  {
-    SceUID fd = sceIoOpen("ms0:/SEPLUGINS/pspforxerabora/gpucard.txt", PSP_O_RDONLY, 0);
-    if (fd < 0)
-      fd = sceIoOpen("ef0:/SEPLUGINS/pspforxerabora/gpucard.txt", PSP_O_RDONLY, 0);
-    if (fd >= 0)
-      sceIoClose(fd);
-    s_gpu_tricks = fd >= 0;
-    /* 1.2.1: the screen copy for PS1 games is opt-in (copy.txt). It keeps the
-     * card steady, but PS1 games could still freeze with it (Spyro 2 after a
-     * few cards, FF VII); without it the card blinks but nothing freezes. */
-    fd = sceIoOpen("ms0:/SEPLUGINS/pspforxerabora/copy.txt", PSP_O_RDONLY, 0);
-    if (fd < 0)
-      fd = sceIoOpen("ef0:/SEPLUGINS/pspforxerabora/copy.txt", PSP_O_RDONLY, 0);
-    if (fd >= 0) {
-      sceIoClose(fd);
-      if (s_ps1)
-        s_gpu_tricks = 1;
-    }
-  }
+  /* 1.2.1: the screen copy for PS1 games is opt-in (copy.txt). It keeps the
+   * card steady, but PS1 games could still freeze with it (Spyro 2 after a
+   * few cards, FF VII); without it the card blinks but nothing freezes. */
+  s_gpu_tricks = option("gpucard.txt") || (s_ps1 && option("copy.txt"));
   if (s_gpu_tricks) {
     static PspGeCallbackData cb;           /* no handlers: only a valid id for our lists */
     int (*setcb)(PspGeCallbackData*) =
@@ -547,15 +605,9 @@ static void start_diag(void)
             s_gpu_cbid, s_ps1 ? "" : " [gpucard.txt]");
     log_str(s_line);
   }
-  {
-    /* the screen diagnostics (GE call rates, marked pixels) only on request */
-    SceUID fd = sceIoOpen("ms0:/SEPLUGINS/pspforxerabora/diag.txt", PSP_O_RDONLY, 0);
-    if (fd < 0)
-      fd = sceIoOpen("ef0:/SEPLUGINS/pspforxerabora/diag.txt", PSP_O_RDONLY, 0);
-    if (fd < 0)
-      return;
-    sceIoClose(fd);
-  }
+  /* the screen diagnostics (GE call rates, marked pixels) only on request */
+  if (!option("diag.txt"))
+    return;
   th = sceKernelCreateThread("RAAgentDiag", diag_thread, 0x30, 0x2000, 0, NULL);
   if (th >= 0)
     sceKernelStartThread(th, 0, NULL);
@@ -647,10 +699,7 @@ static void identify_game(void)
 
 /* ---------------- offline mode ---------------- */
 
-#define RA_DIR    "ms0:/SEPLUGINS/pspforxerabora"
-#define LIST_DIR  RA_DIR "/lists"
-#define REC_DIR   RA_DIR "/rec"
-#define SET_DIR   RA_DIR "/sets"
+/* in our folder: lists/ (cached watch lists), rec/ (recordings), sets/ (offline cards) */
 #define WL_MAGIC  0x43574152u /* "RAWC": cached watch list */
 #define OFFLINE_GRACE_US (5 * 1000 * 1000)
 
@@ -1033,6 +1082,30 @@ static void card_report(void)
   }
 }
 
+/* every vblank: the card, however this game needs it */
+static void draw_step(void)
+{
+  sceDisplayWaitVblankStart();
+  own_tick();                       /* no-flip games: show our own screen copy with the card */
+  ovl_tick();                       /* ...or, without memory for it, let the GPU draw the card */
+  notice_draw();                    /* first: the card is near the top of the screen */
+}
+
+/* Waits; a card on screen keeps its timer. (It stood there for as long as we
+ * waited: until the sync was over, or the cable was plugged in again.) */
+static void idle_delay(unsigned us)
+{
+  unsigned t0 = sceKernelGetSystemTimeLow();
+  if (notice_count() == 0) {
+    sceKernelDelayThread(us);
+    return;
+  }
+  do {
+    draw_step();
+    card_report();
+  } while (sceKernelGetSystemTimeLow() - t0 < us);
+}
+
 /* ---- a short chime with each achievement card ---- */
 
 #define CHIME_RATE   44100
@@ -1088,9 +1161,7 @@ static int chime_thread(SceSize args, void* argp)
 
 static void chime_start(void)
 {
-  SceUID fd = sceIoOpen(RA_DIR "/nosound.txt", PSP_O_RDONLY, 0);
-  if (fd >= 0) {
-    sceIoClose(fd);
+  if (option("nosound.txt")) {
     s_chime_off = 1;
     log_str("sound: off (nosound.txt)\r\n");
     return;
@@ -1099,12 +1170,10 @@ static void chime_start(void)
   s_audio_release = (int (*)(int))sctrlHENFindFunction("sceAudio_Driver", "sceAudio", 0x6FC46853);
   s_audio_output = (int (*)(int, int, void*))sctrlHENFindFunction("sceAudio_Driver", "sceAudio", 0x136CAF51);
   if ((!s_audio_reserve || !s_audio_release || !s_audio_output) && s_ps1 &&
-      sceKernelFindModuleByName("sceAudio_Driver") == NULL &&
-      (fd = sceIoOpen(RA_DIR "/ps1sound.txt", PSP_O_RDONLY, 0)) >= 0) {
+      sceKernelFindModuleByName("sceAudio_Driver") == NULL && option("ps1sound.txt")) {
     /* experiment: POPS plays sound its own way; try loading the audio driver */
     int rc, status = 0;
     SceUID mod;
-    sceIoClose(fd);
     log_str("sound: ps1sound.txt - loading flash0:/kd/audio.prx\r\n");
     log_flush();
     mod = sceKernelLoadModule("flash0:/kd/audio.prx", 0, NULL);
@@ -1140,15 +1209,18 @@ static void chime(void)
 
 static void make_dirs(void)
 {
-  sceIoMkdir(RA_DIR, 0777);
-  sceIoMkdir(LIST_DIR, 0777);
-  sceIoMkdir(REC_DIR, 0777);
-  sceIoMkdir(SET_DIR, 0777);
+  static const char* const sub[] = { "", "/lists", "/rec", "/sets" };
+  char path[96];
+  int i;
+  for (i = 0; i < 4; i++) {
+    sprintf(path, "%s%s", s_dir, sub[i]);
+    sceIoMkdir(path, 0777);
+  }
 }
 
 static void list_path(char* out)
 {
-  sprintf(out, LIST_DIR "/%s.wl", s_hash);
+  sprintf(out, "%s/lists/%s.wl", s_dir, s_hash);
 }
 
 /* Saves the list the bridge just sent, for the next offline session. */
@@ -1254,6 +1326,33 @@ void rec_write(int which, const uint8_t* data, uint32_t len)
   sceKernelSignalSema(s_write_sema, 1);
 }
 
+/* A failed or short write (memory stick full) leaves a hole in the file. What
+ * comes after it would be read as wrong values, and wrong values can unlock
+ * achievements: so nothing more is written, the file simply ends there. */
+static volatile int s_rec_failed;
+static volatile int s_rec_error;
+
+static void write_recording(const uint8_t* data, uint32_t len)
+{
+  SceUID fd = -1;
+  int tries, w;
+  if (s_rec_failed)
+    return;
+  /* open, append, close: a power-off loses at most this buffer */
+  for (tries = 0; tries < 5 && fd < 0; tries++) {
+    if (tries)
+      sceKernelDelayThread(200 * 1000);
+    fd = sceIoOpen(s_rec_path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
+  }
+  w = fd < 0 ? fd : sceIoWrite(fd, data, len);
+  if (fd >= 0)
+    sceIoClose(fd);
+  if (w != (int)len) {
+    s_rec_error = w;
+    s_rec_failed = 1;
+  }
+}
+
 static int writer_thread(SceSize args, void* argp)
 {
   (void)args; (void)argp;
@@ -1263,12 +1362,7 @@ static int writer_thread(SceSize args, void* argp)
     wait_ms_free();   /* the game is saving: the buffers wait (frames may drop) */
     for (w = 0; w < 2; w++) {
       if (s_job_which[w] == w) {
-        /* open, append, close: a power-off loses at most this buffer */
-        SceUID fd = sceIoOpen(s_rec_path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
-        if (fd >= 0) {
-          sceIoWrite(fd, s_job_data[w], s_job_len[w]);
-          sceIoClose(fd);
-        }
+        write_recording(s_job_data[w], s_job_len[w]);
         s_job_which[w] = -1;
         rec_buffer_done(w);
       }
@@ -1297,164 +1391,426 @@ static int connector_thread(SceSize args, void* argp)
 #define SHOWN_MAX 512
 static char s_set_path[96];
 static uint32_t s_cards_frames, s_cards_us, s_cards_max_us;
+static uint32_t s_win_frames, s_win_us, s_win_slow, s_win_missed, s_cards_missed, s_rec_us;
 
-void* offach_alloc(uint32_t size) { return malloc(size); }
-void offach_free(void* p) { free(p); }
+void* offach_alloc_temp(uint32_t size) { return malloc(size); }
+void offach_free_temp(void* p) { free(p); }
+
+/* The rules' block: kernel memory if there is enough, else the game's memory,
+ * as long as the game keeps a good part of what it has free. */
+#define KERNEL_KEEP (24u * 1024)
+/* a PS1 game lives in its own fixed block; what is free beside it stays free */
+#define GAME_KEEP   (s_ps1 ? 64u * 1024 : 512u * 1024)
+static SceUID s_rules_block = -1;
+static int s_rules_part;            /* 1 kernel, 2 the game's memory */
+
+void* offach_alloc(uint32_t size)
+{
+  s_rules_part = 0;
+  if (sceKernelPartitionMaxFreeMemSize(1) >= size + KERNEL_KEEP) {
+    s_rules_block = sceKernelAllocPartitionMemory(1, "RAAgentRules", PSP_SMEM_Low, size, NULL);
+    if (s_rules_block >= 0)
+      s_rules_part = 1;
+  }
+  if (!s_rules_part && sceKernelPartitionMaxFreeMemSize(2) >= size + GAME_KEEP) {
+    s_rules_block = sceKernelAllocPartitionMemory(2, "RAAgentRules", PSP_SMEM_High, size, NULL);
+    if (s_rules_block >= 0)
+      s_rules_part = 2;
+  }
+  return s_rules_part ? sceKernelGetBlockHeadAddr(s_rules_block) : 0;
+}
+
+void offach_free(void* p)
+{
+  (void)p;
+  if (s_rules_block >= 0)
+    sceKernelFreePartitionMemory(s_rules_block);
+  s_rules_block = -1;
+}
 
 static void shown_path(char* out)
 {
-  sprintf(out, SET_DIR "/%s.shown", s_hash);
+  sprintf(out, "%s/sets/%s.shown", s_dir, s_hash);
 }
+
+/* ---- small memory stick jobs, off the frame loop ----
+ * Reading a badge or writing a log line takes tens of milliseconds, sometimes
+ * most of a second. In the frame loop that lost the frames right after an
+ * unlock, from the recording and from live play. A low-priority thread does it. */
+
+static SceUID s_io_sema = -1;
+static int s_io_ok;
+static volatile int s_io_log, s_io_list;
+static volatile int s_io_unlock;            /* 1: read the badge, 2: the badge step is done */
+static volatile uint32_t s_io_shown;        /* id to add to the .shown file */
+static uint32_t s_io_id;
+static int s_io_badge;
+
+static void io_badge(void)
+{
+  SceUID fd;
+  s_off_badge_id = 0;
+  if (s_io_badge < 0 || ms_busy())
+    return;                                 /* the card shows a trophy instead */
+  fd = sceIoOpen(s_set_path, PSP_O_RDONLY, 0);
+  if (fd < 0)
+    return;
+  if (sceIoLseek32(fd, (int)(offach_badges_offset() + (uint32_t)s_io_badge * OFFACH_BADGE_BYTES), PSP_SEEK_SET) >= 0 &&
+      sceIoRead(fd, s_off_badge, OFFACH_BADGE_BYTES) == OFFACH_BADGE_BYTES)
+    s_off_badge_id = s_io_id;
+  sceIoClose(fd);
+}
+
+/* remember the id, so the card does not show again before the next sync */
+static void io_shown(void)
+{
+  char path[96];
+  uint32_t id = s_io_shown;
+  SceUID fd;
+  shown_path(path);
+  fd = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
+  if (fd >= 0) {
+    sceIoWrite(fd, &id, 4);
+    sceIoClose(fd);
+  }
+}
+
+static int io_thread(SceSize args, void* argp)
+{
+  (void)args; (void)argp;
+  for (;;) {
+    sceKernelWaitSema(s_io_sema, 1, NULL);
+    while (s_io_unlock == 1 || s_io_shown || s_io_list || s_io_log) {
+      if (s_io_unlock == 1) {
+        io_badge();
+        s_io_unlock = 2;
+      }
+      if (ms_busy()) {                      /* the game saves: the rest waits */
+        sceKernelDelayThread(100 * 1000);
+        continue;
+      }
+      if (s_io_shown) {
+        io_shown();
+        s_io_shown = 0;
+      }
+      if (s_io_list) {
+        s_io_list = 0;
+        save_list_cache();
+      }
+      if (s_io_log) {
+        s_io_log = 0;
+        log_flush();
+      }
+    }
+  }
+  return 0;
+}
+
+static void io_start(void)
+{
+  SceUID th;
+  s_io_sema = sceKernelCreateSema("RAAgentIoSema", 0, 0, 32, NULL);
+  th = sceKernelCreateThread("RAAgentIo", io_thread, 0x50, 0x2000, 0, NULL);
+  s_io_ok = s_io_sema >= 0 && th >= 0 && sceKernelStartThread(th, 0, NULL) >= 0;
+}
+
+static void log_later(void)
+{
+  if (!s_io_ok) {
+    log_flush();
+  } else if (!s_io_log) {
+    s_io_log = 1;
+    sceKernelSignalSema(s_io_sema, 1);
+  }
+}
+
+static void save_list_later(void)
+{
+  if (!s_io_ok) {
+    save_list_cache();
+  } else {
+    s_io_list = 1;
+    sceKernelSignalSema(s_io_sema, 1);
+  }
+}
+
+/* ---- offline unlocks: one card at a time, each with its own badge ---- */
+
+#define PEND_MAX 32
+static offach_info s_pend[PEND_MAX];        /* the texts belong to the loaded set */
+static int s_pend_n;
 
 static void on_offline_unlock(const offach_info* a)
 {
-  SceUID fd;
-  char path[96];
-
-  if (a->badge_index >= 0) {
-    fd = sceIoOpen(s_set_path, PSP_O_RDONLY, 0);
-    if (fd >= 0) {
-      if (sceIoLseek32(fd, (int)(offach_badges_offset() + (uint32_t)a->badge_index * OFFACH_BADGE_BYTES), PSP_SEEK_SET) >= 0 &&
-          sceIoRead(fd, s_off_badge, OFFACH_BADGE_BYTES) == OFFACH_BADGE_BYTES)
-        s_off_badge_id = a->id;
-      sceIoClose(fd);
-    }
-  }
-  notice_push(a->id, a->points, a->title, a->desc);   /* the same card as online */
-  chime();
-
-  /* remember it, so the card does not show again before the next sync */
-  shown_path(path);
-  fd = ms_busy() ? -1 : sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
-  if (fd >= 0) {
-    sceIoWrite(fd, &a->id, 4);
-    sceIoClose(fd);
-  }
-  sprintf(s_line, "offline card: id %u, %u points, %s\r\n", (unsigned)a->id, (unsigned)a->points, a->title);
+  if (s_pend_n < PEND_MAX)
+    s_pend[s_pend_n++] = *a;
+  snprintf(s_line, sizeof(s_line), "offline card: id %u, %u points, %.150s\r\n", (unsigned)a->id, (unsigned)a->points, a->title);
   log_str(s_line);
-  log_flush();
+  log_later();
 }
 
-/* Loads this game's set if the bridge ever sent it. Rules now checked, or 0. */
-static int offline_cards_start(void)
+/* every frame */
+static void offline_unlock_step(void)
 {
-  uint8_t head[OFFACH_HEADER];
-  uint32_t total, heap;
-  uint32_t* shown = 0;
-  int n_shown = 0, n;
-  uint8_t* buf;
+  if (s_pend_n == 0)
+    return;
+  if (s_io_unlock == 2) {
+    notice_push(s_pend[0].id, s_pend[0].points, s_pend[0].title, s_pend[0].desc);   /* the same card as online */
+    chime();
+    s_pend_n--;
+    memmove(s_pend, s_pend + 1, (size_t)s_pend_n * sizeof(s_pend[0]));
+    s_io_unlock = 0;
+  } else if (s_io_unlock == 0 && !s_io_shown && notice_count() == 0) {
+    s_io_id = s_pend[0].id;
+    s_io_badge = s_pend[0].badge_index;
+    s_io_shown = s_pend[0].id;
+    s_io_unlock = 1;
+    if (s_io_ok) {
+      sceKernelSignalSema(s_io_sema, 1);
+    } else {
+      io_badge();
+      if (!ms_busy())
+        io_shown();
+      s_io_shown = 0;
+      s_io_unlock = 2;
+    }
+  }
+}
+
+static int read_set(void* ud, uint32_t pos, void* dst, uint32_t n)
+{
+  SceUID fd = *(SceUID*)ud;
+  if (sceIoLseek32(fd, (int)pos, PSP_SEEK_SET) < 0)
+    return -1;
+  return sceIoRead(fd, dst, n);
+}
+
+/* Loads this game's set if the bridge ever sent it. Rules now checked, 0, or OFFACH_ERR_*. */
+static int offline_cards_load(void)
+{
+  static char line[256];            /* s_line belongs to the frame loop */
+  static uint32_t shown[SHOWN_MAX];
+  uint32_t need = 0;
+  int n_shown = 0, n = OFFACH_ERR_MEMORY, tries, unreadable, error = 0;
+  unsigned t0;
   SceUID fd;
   char path[96];
 
-  s_cards_frames = s_cards_us = s_cards_max_us = 0;
-  sprintf(s_set_path, SET_DIR "/%s.set", s_hash);
+  sprintf(s_set_path, "%s/sets/%s.set", s_dir, s_hash);
+  if (option("nocards.txt")) {
+    log_str("offline cards: off (nocards.txt)\r\n");
+    return 0;
+  }
+  shown_path(path);
+  fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+  if (fd >= 0) {
+    int got = sceIoRead(fd, shown, sizeof(shown));
+    n_shown = got > 0 ? got / 4 : 0;
+    sceIoClose(fd);
+  }
   fd = sceIoOpen(s_set_path, PSP_O_RDONLY, 0);
   if (fd < 0) {
     log_str("offline cards: no set for this game yet (play it once connected, with xeRAbora 2.5.0+)\r\n");
     return 0;
   }
-  if (sceIoRead(fd, head, OFFACH_HEADER) != OFFACH_HEADER || memcmp(head, "RAS1", 4) != 0) {
-    sceIoClose(fd);
-    return 0;
-  }
-  total = OFFACH_HEADER + (head[8] | head[9] << 8 | head[10] << 16 | (uint32_t)head[11] << 24);
-
-  {
-    SceUID off = sceIoOpen(RA_DIR "/nocards.txt", PSP_O_RDONLY, 0);
-    if (off >= 0) {
-      sceIoClose(off);
-      sceIoClose(fd);
-      log_str("offline cards: off (nocards.txt)\r\n");
-      return 0;
-    }
-  }
-  heap = heap_open();
-  if (heap && heap < total + total / 2) {
-    heap_close();   /* a big set: the kernel heap is too small, try the game memory */
-    heap = 0;
-  }
-  if (!heap) {
-    /* the records (read, then freed) plus the parsed rules: about 3x the text */
-    uint32_t want = (total * 3 + 64 * 1024 + 0xFFFF) & ~0xFFFFu;
-    if (want > 2u * 1024 * 1024)
-      want = 2u * 1024 * 1024;
-    heap = heap_open_user(want, 4u * 1024 * 1024);
-    sprintf(s_line, "offline cards: kernel memory too small; %u KB of game memory %s (%u KB free)\r\n",
-            (unsigned)(want / 1024), heap ? "used" : "not available",
-            (unsigned)(sceKernelPartitionMaxFreeMemSize(2) / 1024));
-    log_str(s_line);
-  }
-  if (!heap) {
-    sceIoClose(fd);
-    log_str("offline cards: no memory for the rules\r\n");
-    return 0;
-  }
-  buf = (uint8_t*)malloc(total);
-  if (!buf || sceIoLseek32(fd, 0, PSP_SEEK_SET) < 0 || sceIoRead(fd, buf, total) != (int)total) {
-    sceIoClose(fd);
-    free(buf);
+  /* the heap is only for the loading: kernel memory, or else the game's */
+  t0 = sceKernelGetSystemTimeLow();
+  for (tries = 0; tries < 4 && n == OFFACH_ERR_MEMORY; tries++) {
+    static const uint32_t user_kb[] = { 0, 64, 256, 768 };
+    if (tries == 0 ? heap_open() : heap_open_user(user_kb[tries] * 1024, GAME_KEEP))
+      n = offach_load(read_set, &fd, shown, n_shown, &need);
     heap_close();
-    log_str("offline cards: the set file is unreadable\r\n");
-    return 0;
   }
   sceIoClose(fd);
+  unreadable = offach_unreadable(&error);
 
-  shown_path(path);
-  fd = sceIoOpen(path, PSP_O_RDONLY, 0);
-  if (fd >= 0) {
-    shown = (uint32_t*)malloc(SHOWN_MAX * 4);
-    if (shown) {
-      int got = sceIoRead(fd, shown, SHOWN_MAX * 4);
-      n_shown = got > 0 ? got / 4 : 0;
-    }
-    sceIoClose(fd);
+  if (n > 0)
+    sprintf(line, "offline cards: %d rules checked each frame (%u already shown), %u KB of %s memory, loaded in %u ms\r\n",
+            n, (unsigned)n_shown, (unsigned)((need + 1023) / 1024), s_rules_part == 1 ? "kernel" : "game",
+            (sceKernelGetSystemTimeLow() - t0) / 1000);
+  else if (n == OFFACH_ERR_MEMORY)
+    sprintf(line, "offline cards: no memory for the rules (%u KB needed; free: kernel %u KB, game %u KB)\r\n",
+            (unsigned)((need + 1023) / 1024), (unsigned)(sceKernelPartitionMaxFreeMemSize(1) / 1024),
+            (unsigned)(sceKernelPartitionMaxFreeMemSize(2) / 1024));
+  else
+    sprintf(line, "offline cards: %s\r\n", n < 0 ? "the set file is unreadable" :
+            unreadable ? "no rule could be read" : "nothing left to earn");
+  log_str(line);
+  if (unreadable) {
+    sprintf(line, "offline cards: %d rules left out, first error %d (heap: try %d; free: kernel %u KB, game %u KB)\r\n",
+            unreadable, error, tries, (unsigned)(sceKernelPartitionMaxFreeMemSize(1) / 1024),
+            (unsigned)(sceKernelPartitionMaxFreeMemSize(2) / 1024));
+    log_str(line);
   }
-
-  n = offach_load(buf, total, shown, n_shown);
-  free(shown);
-  free(buf);
-  sprintf(s_line, "offline cards: %d rules checked each frame (%u already shown), heap %u KB\r\n",
-          n, (unsigned)n_shown, (unsigned)(heap / 1024));
-  log_str(s_line);
   log_flush();   /* quitting with HOME ends the plugin without a goodbye */
-  if (n <= 0) {
-    offach_unload();
-    heap_close();
-    return 0;
-  }
   return n;
+}
+
+static void offline_cards_stop(void);
+
+/* ---- checking the rules without disturbing the game ----
+ * Our frame loop runs above the game's threads, its sound included. Checking a
+ * big set there in one go kept the sound waiting for milliseconds (Toy Story 3
+ * crackled). So the frame loop only reads the values, and this thread checks the
+ * rules on them in short slices with a pause after each. A frame that comes while
+ * it still works is left out; if that is most of them, the cards go off: they are
+ * only a preview, the game comes first. */
+#define SLICE_US      400u
+#define SLICE_REST_US 250u
+#define WIN_FRAMES    60
+#define WIN_READ_US   (WIN_FRAMES * 5000u)
+
+static volatile int s_load_state;           /* 0 none, 1 loading, 2 done */
+static volatile int s_load_result;
+static SceUID s_check_sema = -1;
+static int s_check_ok;
+static volatile int s_check_busy;
+static volatile uint32_t s_check_us, s_check_runs, s_check_max;
+
+static int check_thread(SceSize args, void* argp)
+{
+  (void)args; (void)argp;
+  for (;;) {
+    uint32_t start, sum = 0;
+    int i;
+    sceKernelWaitSema(s_check_sema, 1, NULL);
+    start = clock_us();
+    for (i = 0; offach_check(i); i++) {
+      uint32_t t = clock_us() - start;
+      if (t >= SLICE_US) {
+        sum += t;
+        sceKernelDelayThread(SLICE_REST_US);
+        start = clock_us();
+      }
+    }
+    sum += clock_us() - start;
+    s_check_us += sum;
+    s_check_runs++;
+    if (sum > s_check_max)
+      s_check_max = sum;
+    s_check_busy = 0;
+  }
+  return 0;
+}
+
+static void check_start(void)
+{
+  SceUID th;
+  s_check_sema = sceKernelCreateSema("RAAgentCheckSema", 0, 0, 1, NULL);
+  th = sceKernelCreateThread("RAAgentCheck", check_thread, 0x1C, 0x2000, 0, NULL);
+  s_check_ok = s_check_sema >= 0 && th >= 0 && sceKernelStartThread(th, 0, NULL) >= 0;
+}
+
+static void cards_log(const char* what)
+{
+  uint32_t f = s_cards_frames ? s_cards_frames : 1, r = s_check_runs ? s_check_runs : 1;
+  snprintf(s_line, sizeof(s_line),
+           "offline cards: %s%u frames, %u left out; per frame: reading %u us (max %u), checking %u us (max %u), recording %u us; %d rules left\r\n",
+           what, (unsigned)s_cards_frames, (unsigned)s_cards_missed, (unsigned)(s_cards_us / f), (unsigned)s_cards_max_us,
+           (unsigned)(s_check_us / r), (unsigned)s_check_max, (unsigned)(s_rec_us / f), offach_active());
+  log_str(s_line);
 }
 
 static void offline_cards_frame(void)
 {
-  uint32_t t0, dt;
+  uint32_t t0, dt = 0;
+  int missed = 0;
+  if (s_load_state == 1)
+    return;
+  if (s_load_state == 2) {
+    s_load_state = 0;
+    s_rec_us = 0;
+    if (s_load_result == OFFACH_ERR_MEMORY)
+      notice_push_info("RETROACHIEVEMENTS - OFFLINE", "No banners: too little free memory",
+                       "Still recording; achievements unlock at the sync");
+  }
   if (!offach_active())
     return;
-  t0 = clock_us();
-  offach_frame(on_offline_unlock);
-  dt = clock_us() - t0;
   s_cards_frames++;
-  s_cards_us += dt;
-  if (dt > s_cards_max_us)
-    s_cards_max_us = dt;
+  if (s_check_busy) {
+    s_cards_missed++;
+    missed = 1;
+  } else {
+    offach_collect(on_offline_unlock);
+    t0 = clock_us();
+    offach_update();
+    dt = clock_us() - t0;
+    s_cards_us += dt;
+    if (dt > s_cards_max_us)
+      s_cards_max_us = dt;
+    if (s_check_ok) {
+      s_check_busy = 1;
+      sceKernelSignalSema(s_check_sema, 1);
+    } else {
+      int i;
+      for (i = 0; offach_check(i); i++)
+        ;
+    }
+  }
+
+  s_win_us += dt;
+  s_win_missed += missed;
+  if (++s_win_frames >= WIN_FRAMES) {
+    s_win_slow = s_win_missed > WIN_FRAMES * 3 / 4 || s_win_us > WIN_READ_US ? s_win_slow + 1 : 0;
+    s_win_frames = s_win_us = s_win_missed = 0;
+    if (s_win_slow >= 5) {
+      cards_log("off, the set is too big for this game; ");
+      s_cards_frames = 0;
+      offline_cards_stop();
+      notice_push_info("RETROACHIEVEMENTS - OFFLINE", "No banners in this game: too many rules",
+                       "Still recording; achievements unlock at the sync");
+      log_later();
+      return;
+    }
+  }
   if (s_cards_frames % 3600 == 0) {   /* about once a minute */
-    sprintf(s_line, "offline cards: %u frames, %u us per frame on average, %u us at most, %d rules left\r\n",
-            (unsigned)s_cards_frames, (unsigned)(s_cards_us / s_cards_frames), (unsigned)s_cards_max_us,
-            offach_active());
-    log_str(s_line);
-    log_flush();
+    cards_log("");
+    log_later();
+  }
+}
+
+/* Loading a big set takes seconds (Toy Story 3: six). It runs beside the frame
+ * loop, so the recording has no gap at the start; the cards begin when it is done. */
+static int load_thread(SceSize args, void* argp)
+{
+  (void)args; (void)argp;
+  s_load_result = offline_cards_load();
+  s_load_state = 2;
+  sceKernelExitDeleteThread(0);
+  return 0;
+}
+
+static void offline_cards_start(void)
+{
+  SceUID th;
+  s_cards_frames = s_cards_us = s_cards_max_us = 0;
+  s_win_frames = s_win_us = s_win_slow = s_win_missed = s_cards_missed = s_rec_us = 0;
+  s_check_us = s_check_runs = s_check_max = 0;
+  s_load_state = 1;
+  th = sceKernelCreateThread("RAAgentLoad", load_thread, PRIO_NORMAL, 0x4000, 0, NULL);
+  if (th < 0 || sceKernelStartThread(th, 0, NULL) < 0) {
+    if (th >= 0)
+      sceKernelDeleteThread(th);
+    s_load_state = 0;
+    log_str("offline cards: no thread to load them\r\n");
   }
 }
 
 static void offline_cards_stop(void)
 {
-  if (s_cards_frames) {
-    sprintf(s_line, "offline cards: %u frames, %u us per frame on average, %u us at most\r\n",
-            (unsigned)s_cards_frames, (unsigned)(s_cards_us / s_cards_frames), (unsigned)s_cards_max_us);
-    log_str(s_line);
-  }
+  while (s_load_state == 1)         /* cannot be cut short */
+    idle_delay(20 * 1000);
+  s_load_state = 0;
+  while (s_check_busy)              /* it works on the rules we are about to free */
+    sceKernelDelayThread(1000);
+  if (s_cards_frames)
+    cards_log("");
+  s_cards_frames = 0;
+  while (s_io_unlock == 1)
+    sceKernelDelayThread(10 * 1000);
+  s_io_unlock = 0;
+  s_pend_n = 0;                     /* their texts go away with the set */
   offach_unload();
-  heap_close();
 }
 
 /* ---- the set, from the computer (host0:/sets) to the memory stick ---- */
@@ -1482,7 +1838,7 @@ static int set_copy_thread(SceSize args, void* argp)
 
   (void)args; (void)argp;
   sprintf(src, "host0:/sets/%s.set", s_set_hash);
-  sprintf(dst, SET_DIR "/%s.set", s_set_hash);
+  sprintf(dst, "%s/sets/%s.set", s_dir, s_set_hash);
   wait_ms_free();
   s_set_step = s_set_rc = 0;
   buf = (uint8_t*)rec_alloc(16 * 1024);
@@ -1508,6 +1864,7 @@ static int set_copy_thread(SceSize args, void* argp)
       }
       copied += n;
       sceKernelDelayThread(1000);   /* let the game breathe */
+      wait_ms_free();               /* a save may have started meanwhile */
     }
     sceIoClose(out);
   }
@@ -1521,7 +1878,7 @@ static int set_copy_thread(SceSize args, void* argp)
     s_set_step = 6, s_set_rc = (int)copied, ok = 0;
   if (ok) {
     /* the new set already knows what was unlocked: start the shown list over */
-    sprintf(dst, SET_DIR "/%s.shown", s_set_hash);
+    sprintf(dst, "%s/sets/%s.shown", s_dir, s_set_hash);
     sceIoRemove(dst);
   }
   s_set_done = ok ? copied : 0xFFFFFFFFu;
@@ -1561,6 +1918,7 @@ static int record_offline(SceUID thid)
   rec_time t;
   const char* err;
   unsigned last_vc = 0;
+  int told = 0;
 
   if (!load_list_cache())
     return 0;
@@ -1570,7 +1928,7 @@ static int record_offline(SceUID thid)
   t.year = (uint16_t)now.year; t.month = (uint8_t)now.month; t.day = (uint8_t)now.day;
   t.hour = (uint8_t)now.hour; t.minute = (uint8_t)now.minute; t.second = (uint8_t)now.second;
   make_dirs();
-  sprintf(s_rec_path, REC_DIR "/%.8s_%04u%02u%02u-%02u%02u%02u.rec", s_hash,
+  sprintf(s_rec_path, "%s/rec/%.8s_%04u%02u%02u-%02u%02u%02u.rec", s_dir, s_hash,
           (unsigned)t.year, t.month, t.day, t.hour, t.minute, t.second);
 
   {
@@ -1585,6 +1943,7 @@ static int record_offline(SceUID thid)
                     agent_snap_bytes() - agent_node_count() * 8, agent_node_count(), blob, len, clock_us());
     rec_free(blob);
   }
+  s_rec_failed = 0;
   if (err) {
     log_line("offline recording not started: ", err);
     log_flush();
@@ -1592,26 +1951,33 @@ static int record_offline(SceUID thid)
   }
   log_line("offline: recording to ", s_rec_path);
   log_flush();
-  if (offline_cards_start() > 0)
-    notice_push_info("RETROACHIEVEMENTS - OFFLINE", "Recording for RetroAchievements",
-                     "Cards show now; achievements unlock when you connect");
-  else
-    notice_push_info("RETROACHIEVEMENTS - OFFLINE", "Recording for RetroAchievements",
-                     "Achievements unlock when you connect to your computer");
+  offline_cards_start();
+  notice_push_info("RETROACHIEVEMENTS - OFFLINE", "Recording for RetroAchievements",
+                   "Achievements unlock when you connect to your computer");
 
   sceKernelChangeThreadPriority(thid, PRIO_STREAM);
   while (!s_connected) {
     unsigned vc;
-    sceDisplayWaitVblankStart();
-    own_tick();                     /* no-flip games: show our own screen copy with the card */
-    ovl_tick();                     /* ...or, without memory for it, let the GPU draw the card */
-    notice_draw();                  /* first: the card is near the top of the screen */
+    uint32_t t0;
+    draw_step();
     vc = (unsigned)sceDisplayGetVcount();
+    t0 = clock_us();
     agent_capture(vc, clock_us, 0);
     rec_frame(agent_captured_values(), last_vc ? vc - last_vc : 0, clock_us());
+    s_rec_us += clock_us() - t0;
     offline_cards_frame();
+    offline_unlock_step();
     last_vc = vc;
     card_report();
+    if (s_rec_failed && !told) {
+      told = 1;
+      sprintf(s_line, "offline: the recording ended, writing failed (0x%08X)\r\n", (unsigned)s_rec_error);
+      log_str(s_line);
+      offline_cards_stop();         /* no cards for play that is not recorded */
+      notice_push_info("RETROACHIEVEMENTS - OFFLINE", "Recording stopped: memory stick error",
+                       "Is it full? Play on with the cable to earn achievements");
+      log_later();
+    }
     rec_tick(clock_us());
   }
   sceKernelChangeThreadPriority(thid, PRIO_NORMAL);
@@ -1629,19 +1995,71 @@ static int record_offline(SceUID thid)
   return 1;
 }
 
-/* Copies every recording to the Mac (host0:/recordings/), then deletes it here. */
+/* Sent recordings stay here as "<name>.sent", in case the computer loses its copy.
+ * Only the last few: the oldest names go first. */
+#define SENT_KEEP 20
+
+static void keep_sent(const char* src)
+{
+  char dst[192];
+  sprintf(dst, "%s", src);
+  strcpy(dst + strlen(dst) - 4, ".sent");
+  sceIoRemove(dst);
+  if (sceIoRename(src, dst) < 0)
+    sceIoRemove(src);               /* it must not be sent again every time */
+}
+
+static void prune_sent(void)
+{
+  char path[192], oldest[128];
+  SceIoDirent e;
+  int count, rounds;
+  for (rounds = 0; rounds < 8; rounds++) {
+    SceUID dir;
+    sprintf(path, "%s/rec", s_dir);
+    dir = sceIoDopen(path);
+    if (dir < 0)
+      return;
+    count = 0;
+    oldest[0] = 0;
+    memset(&e, 0, sizeof(e));
+    while (sceIoDread(dir, &e) > 0) {
+      int n = (int)strlen(e.d_name);
+      if (n > 5 && n < (int)sizeof(oldest) && strcmp(e.d_name + n - 5, ".sent") == 0) {
+        /* "<hash8>_<date>-<time>": compare from the date on */
+        count++;
+        if (!oldest[0] || (n > 9 && strcmp(e.d_name + 9, oldest + 9) < 0))
+          strcpy(oldest, e.d_name);
+      }
+      memset(&e, 0, sizeof(e));
+    }
+    sceIoDclose(dir);
+    if (count <= SENT_KEEP)
+      return;
+    sprintf(path, "%s/rec/%s", s_dir, oldest);
+    if (sceIoRemove(path) < 0)
+      return;
+  }
+}
+
+/* Copies every recording to the Mac (host0:/recordings/) and keeps it here as sent. */
 static void upload_recordings(void)
 {
-  SceUID dir = sceIoDopen(REC_DIR);
+  SceUID dir;
   SceIoDirent e;
   uint8_t* buf;
+  char path[96];
   int sent = 0;
 
+  sprintf(path, "%s/rec", s_dir);
+  dir = sceIoDopen(path);
   if (dir < 0)
     return;
   buf = (uint8_t*)rec_alloc(16 * 1024);
   if (!buf) {
     sceIoDclose(dir);
+    log_str("upload: no memory now, the recordings stay on the PSP\r\n");
+    log_flush();
     return;
   }
   sceIoMkdir("host0:/recordings", 0777);
@@ -1656,7 +2074,7 @@ static void upload_recordings(void)
       memset(&e, 0, sizeof(e));
       continue;
     }
-    sprintf(src, REC_DIR "/%s", e.d_name);
+    sprintf(src, "%s/rec/%s", s_dir, e.d_name);
     sprintf(part, "host0:/recordings/%s.part", e.d_name);
     sprintf(dst, "host0:/recordings/%s", e.d_name);
     in = sceIoOpen(src, PSP_O_RDONLY, 0);
@@ -1665,18 +2083,23 @@ static void upload_recordings(void)
       ok = 0;
     } else {
       int r;
-      while ((r = sceIoRead(in, buf, 16 * 1024)) > 0)
+      while ((r = sceIoRead(in, buf, 16 * 1024)) > 0) {
         if (sceIoWrite(out, buf, r) != r) {
           ok = 0;
           break;
         }
+        while (ms_busy())
+          idle_delay(100 * 1000);
+        if (notice_count())
+          notice_draw();            /* a card on screen must not stand still meanwhile */
+      }
       if (r < 0)
         ok = 0;
     }
     if (in >= 0) sceIoClose(in);
     if (out >= 0) sceIoClose(out);
     if (ok && sceIoRename(part, dst) >= 0) {
-      sceIoRemove(src);
+      keep_sent(src);
       sent++;
       log_line("uploaded to the Mac: ", e.d_name);
     } else {
@@ -1686,6 +2109,8 @@ static void upload_recordings(void)
   }
   sceIoDclose(dir);
   rec_free(buf);
+  if (sent)
+    prune_sent();
   log_flush();
   if (sent)
     notice_push_info("RETROACHIEVEMENTS - SYNC", "Offline play sent to your Mac",
@@ -1723,11 +2148,12 @@ static void session(SceUID thid)
     poll_rx();
     set_sync_step();
     if (s_log_len > 0)
-      log_flush(); /* e.g. an unlock line from agent_on_unlock() */
+      log_later(); /* e.g. an unlock line from agent_on_unlock() */
 
     if (agent_streaming() != was_streaming) {
       was_streaming = agent_streaming();
       first_frame = was_streaming;
+      s_rejected = 0;               /* the log line below counts from here */
       /* high priority only while streaming: the thread sleeps until vblank,
          reads ~30 us of memory, then sleeps in the USB write */
       sceKernelChangeThreadPriority(thid, was_streaming ? PRIO_STREAM : PRIO_NORMAL);
@@ -1737,9 +2163,9 @@ static void session(SceUID thid)
       else
         sprintf(s_line, "streaming stopped\r\n");
       log_str(s_line);
-      log_flush();
+      log_later();
       if (was_streaming)
-        save_list_cache();
+        save_list_later();
     }
 
     if (!agent_streaming()) {
@@ -1749,14 +2175,11 @@ static void session(SceUID thid)
           return; /* the Mac went away */
         last_hello = sceKernelGetSystemTimeLow();
       }
-      sceKernelDelayThread(50 * 1000);
+      idle_delay(50 * 1000);
       continue;
     }
 
-    sceDisplayWaitVblankStart();
-    own_tick();                     /* no-flip games: show our own screen copy with the card */
-    ovl_tick();                     /* ...or, without memory for it, let the GPU draw the card */
-    notice_draw();                  /* first: the card is near the top of the screen */
+    draw_step();
     {
       unsigned vc = (unsigned)sceDisplayGetVcount();
       if (last_vc != 0 && vc > last_vc + 1)
@@ -1772,7 +2195,7 @@ static void session(SceUID thid)
     if (first_frame) {
       sprintf(s_line, "first snapshot sent (%u reads outside user RAM -> zeros)\r\n", (unsigned)s_rejected);
       log_str(s_line);
-      log_flush();
+      log_later();
       first_frame = 0;
     }
   }
@@ -1786,6 +2209,9 @@ static int agent_thread(SceSize args, void* argp)
 
   (void)args; (void)argp;
 
+  find_dir();
+  rotate_log();
+  s_log_sema = sceKernelCreateSema("RAAgentLogSema", 0, 1, 1, NULL);
   s_ps1 = agent_ps1 = (sceKernelInitKeyConfig() == PSP_INIT_KEYCONFIG_POPS);
   identify_game();
   log_flush();
@@ -1806,11 +2232,19 @@ static int agent_thread(SceSize args, void* argp)
 
   if (s_ps1)
     load_usb_driver();
-  rc = usb_link_start(report, sizeof(report));
-  log_str(report);
-  log_str(rc < 0 ? "USB: FAILED (offline recording still works)\r\n" : "USB: ready, waiting for the Mac\r\n");
+  if (option("nousb.txt")) {
+    /* e.g. a PSP Go with Bluetooth on: play offline, sync later without the file */
+    rc = -1;
+    log_str("USB: off (nousb.txt), offline recording only\r\n");
+  } else {
+    rc = usb_link_start(report, sizeof(report));
+    log_str(report);
+    log_str(rc < 0 ? "USB: FAILED (offline recording still works)\r\n" : "USB: ready, waiting for the Mac\r\n");
+  }
   log_flush();
 
+  io_start();
+  check_start();
   s_write_sema = sceKernelCreateSema("RAAgentRecSema", 0, 0, 2, NULL);
   {
     SceUID w = sceKernelCreateThread("RAAgentRecWriter", writer_thread, 0x50, 0x2000, 0, NULL);
@@ -1828,12 +2262,12 @@ static int agent_thread(SceSize args, void* argp)
 
     /* wait for the Mac; after OFFLINE_GRACE_US without it, record if we can */
     while (!s_connected && sceKernelGetSystemTimeLow() - since < OFFLINE_GRACE_US)
-      sceKernelDelayThread(100 * 1000);
+      idle_delay(100 * 1000);
     if (!s_connected) {
       if (!record_offline(thid)) {
         /* no cached list for this game: just wait for the Mac */
         while (!s_connected)
-          sceKernelDelayThread(200 * 1000);
+          idle_delay(200 * 1000);
       }
     }
 

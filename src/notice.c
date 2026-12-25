@@ -18,7 +18,7 @@
 #include <string.h>
 #include <stdio.h>
 
-#define QUEUE_MAX    4
+#define QUEUE_MAX    8
 #define SHOW_FRAMES  (60 * 4)
 #define TEXT_MAX     96
 
@@ -118,9 +118,10 @@ void notice_push_label(uint32_t id, uint32_t points, const char* label, const ch
 void notice_push_info(const char* label, const char* title, const char* desc)
 {
   struct notice* n;
+  int before = s_count;
   notice_push(0, 0, title, desc);
-  if (s_count == 0)
-    return;
+  if (s_count == before)
+    return;                         /* queue full: leave the card before it alone */
   n = &s_queue[(s_head + s_count - 1) % QUEUE_MAX];
   n->info = 1;
   copy_ascii(n->label, label, sizeof(n->label));
@@ -144,6 +145,8 @@ static int s_bw, s_fmt;
 static volatile int s_busy;      /* someone is drawing or changing the card */
 static volatile int s_hook_age = 1000; /* vblanks since the game last showed a frame through the hook */
 
+int notice_count(void) { return s_count; }
+
 /* one drawer at a time: our thread (vblank) or the game's thread (the hook) */
 static int lock_card(void)
 {
@@ -163,6 +166,18 @@ static int lock_card(void)
 }
 
 static void unlock_card(void) { s_busy = 0; }
+
+/* lock_card(), and there is a card to draw. Checked again under the lock: our
+ * thread may have ended the card (and freed its memory) since the caller looked. */
+static int lock_active_card(void)
+{
+  if (!notice_active() || !lock_card())
+    return 0;
+  if (notice_active())
+    return 1;
+  unlock_card();
+  return 0;
+}
 
 static uint32_t pack(uint32_t rgb)
 {
@@ -374,7 +389,7 @@ static void draw_badge(uint32_t id)
 
 static void render_card(const struct notice* n)
 {
-  char pts[24], title[TEXT_MAX], desc[TEXT_MAX];
+  char pts[24], title[TEXT_MAX + 4], desc[TEXT_MAX + 4];   /* + 4: fit() adds "..." */
 
   card_background();
   if (n->info)
@@ -545,7 +560,7 @@ void notice_on_frame(void* top, int bw, int fmt, int sync)
   s_st.sync_mask |= 1u << (sync & 7);
   s_st.fmt = fmt;
   stat_top(top);
-  if (!lock_card()) {
+  if (!lock_active_card()) {
     s_st.hook_busy++;               /* the vblank check puts it in if it is missing */
     return;
   }
@@ -569,7 +584,7 @@ void notice_poll(void)
   void* top = 0;
   int bw = 0, fmt = 0;
 
-  if (!notice_active() || !lock_card())
+  if (!lock_active_card())
     return;
   sceDisplayGetFrameBuf(&top, &bw, &fmt, PSP_DISPLAY_SETBUF_IMMEDIATE);
   if (top != s_poll_top) {
@@ -591,13 +606,24 @@ void notice_after_gpu(void)
 {
   void* top = 0;
   int bw = 0, fmt = 0;
+#ifndef NOTICE_HOST
+  unsigned k1;
+#endif
 
   if (!notice_active())
     return;
   s_st.gpu++;
-  if (!lock_card())
+  if (!lock_active_card())
     return;
+#ifndef NOTICE_HOST
+  /* we are inside the game's system call: without this the display driver
+   * refuses our (kernel) pointers and the card is never put back here */
+  k1 = pspSdkSetK1(0);
+#endif
   sceDisplayGetFrameBuf(&top, &bw, &fmt, PSP_DISPLAY_SETBUF_IMMEDIATE);
+#ifndef NOTICE_HOST
+  pspSdkSetK1(k1);
+#endif
   if (top != 0 && bw >= 480 && bw <= 1024 && !card_present(top, bw, fmt)) {
     s_st.gpu_put++;
     put_card(top, bw, fmt);
@@ -619,7 +645,7 @@ int notice_card_span(int y, int* x0, int* x1)
 
 void notice_refresh_into(void* top, int bw, int fmt)
 {
-  if (!notice_active() || !lock_card())
+  if (!lock_active_card())
     return;
   if (!card_present(top, bw, fmt))
     put_card(top, bw, fmt);
@@ -637,7 +663,7 @@ void notice_card_rect(int* x, int* y, int* w, int* h)
 
 void notice_put_into(void* top, int bw, int fmt)
 {
-  if (!notice_active() || !lock_card())
+  if (!lock_active_card())
     return;
   put_card(top, bw, fmt);
   s_last_top = top;

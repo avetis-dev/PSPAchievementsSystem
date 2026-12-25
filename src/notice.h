@@ -21,6 +21,9 @@ void notice_push_label(uint32_t id, uint32_t points, const char* label, const ch
 /* An information card (no points): e.g. "offline: recording". */
 void notice_push_info(const char* label, const char* title, const char* desc);
 
+/* Cards waiting or on screen. */
+int notice_count(void);
+
 /* Call right after vblank, every frame. */
 void notice_draw(void);
 

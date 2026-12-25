@@ -107,8 +107,9 @@ in for a minute, then try again.
 **No banner when I earn an achievement offline.**
 The PSP needs the game's achievement set first: play the game once plugged
 in, until the log says *Offline
-cards: the PSP saved the set*. The *Recording* banner then says "Cards show
-now". Older clients cannot hand the set out; offline play still works,
+cards: the PSP saved the set*. With a very big set the banners start a few
+seconds into the game. If the game leaves too little memory, or the set is
+too big for it, the PSP says "No banners". Older clients cannot hand the set out; offline play still works,
 the achievements just show after the sync.
 
 **An achievement you earned offline did not unlock.**

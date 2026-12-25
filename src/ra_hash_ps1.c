@@ -61,8 +61,10 @@ static int load_block(disc* d, uint32_t n)
   if (d->cur_block == (int32_t)n)
     return 1;
   d->cur_block = -1;
-  if (read_at(d->fd, d->index_pos + n * 32u, e, 8) != 8)
+  if (read_at(d->fd, d->index_pos + n * 32u, e, 8) != 8) {
+    LOG("ps1: block %u: no index entry in the file", (unsigned)n);
     return 0;
+  }
   off = rd32(e);
   len = rd16(e + 4);
   if (len == 0 || len > RA_PS1_BLOCK_BYTES) {
@@ -74,8 +76,10 @@ static int load_block(disc* d, uint32_t n)
       return 0;
     d->block_bytes = len;
   } else {
-    if (read_at(d->fd, d->data_pos + off, d->comp, (int)len) != (int)len)
+    if (read_at(d->fd, d->data_pos + off, d->comp, (int)len) != (int)len) {
+      LOG("ps1: block %u: not in the file (offset 0x%08X, length %u)", (unsigned)n, (unsigned)off, (unsigned)len);
       return 0;
+    }
     got = d->inflate(d->block, RA_PS1_BLOCK_BYTES, d->comp, len);
     if (got <= 0) {
       LOG("ps1: block %u: inflate failed (%d, %u bytes in)", (unsigned)n, got, (unsigned)len);
@@ -401,6 +405,10 @@ int ra_hash_ps1_pbp(const char* pbp_path, ra_inflate_fn inflate, uint8_t* work,
     uint8_t o[4];
     if (read_at(d.fd, psar + 0x200, o, 4) != 4 || rd32(o) == 0)
       goto out;
+    if (memcmp(o, "\0PGD", 4) == 0) {
+      LOG("ps1: encrypted EBOOT (a PlayStation Store game): its disc cannot be read here");
+      goto out;
+    }
     psar += rd32(o);
     if (read_at(d.fd, psar, hdr, 0x10) != 0x10)
       goto out;
@@ -410,6 +418,10 @@ int ra_hash_ps1_pbp(const char* pbp_path, ra_inflate_fn inflate, uint8_t* work,
 
   /* disc id, e.g. "_SCUS_94228" at 0x400: keep letters and digits */
   if (read_at(d.fd, psar + 0x400, id, sizeof(id)) == (int)sizeof(id)) {
+    if (memcmp(id, "\0PGD", 4) == 0) {
+      LOG("ps1: encrypted EBOOT (a PlayStation Store game): its disc cannot be read here");
+      goto out;
+    }
     for (i = 0, n = 0; i < sizeof(id) && n < sizeof(info->disc_id) - 1; i++) {
       char c = (char)id[i];
       if (c == 0)

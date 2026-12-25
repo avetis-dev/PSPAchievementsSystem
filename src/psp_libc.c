@@ -2,23 +2,24 @@
  * psp_libc.c - the bits of a C library rcheevos needs inside the plugin.
  *
  * The plugin has no C library heap. rcheevos (offline cards only) needs
- * malloc/calloc/realloc/free while it parses rules, and the parsed rules live
- * in memory from here too. A kernel heap is made from partition 1 when the
- * offline cards start and deleted when they stop: the game's own memory is
- * never touched. No heap = malloc returns 0 = no offline cards, never a crash.
+ * malloc/calloc/realloc/free while it parses rules: a small heap is made for
+ * the time of loading a set, and deleted right after. The parsed rules live in
+ * their own block (see offach_alloc() in main.c). No heap = malloc returns 0 =
+ * no offline cards, never a crash.
  */
 #include <pspkernel.h>
 #include <pspsysmem_kernel.h>
 #include <string.h>
 
 #include "psp_libc.h"
+#include "offline_ach.h"
 
 static SceUID s_heap = -1;
 static uint32_t s_size;
 
 uint32_t heap_open(void)
 {
-  static const uint32_t sizes[] = { 256 * 1024, 192 * 1024, 128 * 1024, 96 * 1024 };
+  static const uint32_t sizes[] = { 48 * 1024, 32 * 1024, 24 * 1024, 16 * 1024 };
   int i;
   heap_close();
   for (i = 0; i < 4; i++) {
@@ -61,8 +62,10 @@ void* malloc(size_t n)
   if (s_heap < 0 || n == 0)
     return 0;
   b = (uint32_t*)sceKernelAllocHeapMemory(s_heap, (SceSize)(n + 8));
-  if (!b)
+  if (!b) {
+    offach_out_of_memory();         /* ends the loading; see offline_ach.c */
     return 0;
+  }
   b[0] = (uint32_t)n;
   return b + 2;
 }

@@ -37,15 +37,33 @@ typedef struct offach_info {
   const char* desc;
 } offach_info;
 
-/* Memory for the rules: supplied by the platform (rcheevos also uses
- * malloc/free while it parses; the platform provides those too). */
+/* Supplied by the platform. offach_alloc: one block for all rules, kept until
+ * offach_unload(). The temp pair is only used inside offach_load(), as are the
+ * malloc/calloc/free that rcheevos calls while it parses. */
 void* offach_alloc(uint32_t size);
 void  offach_free(void* p);
+void* offach_alloc_temp(uint32_t size);
+void  offach_free_temp(void* p);
 
-/* Reads the whole header+records part of a .set file (not the badges).
- * skip: ids not to check (already shown offline), n_skip of them.
- * Returns the number of rules now checked each frame, or -1 on a bad file. */
-int offach_load(const uint8_t* data, uint32_t len, const uint32_t* skip, int n_skip);
+/* The temp allocator calls this when it has no memory left: offach_load() then
+ * returns OFFACH_ERR_MEMORY at once, without freeing its temp blocks. */
+void offach_out_of_memory(void);
+
+/* Reads n bytes at position pos of the .set file; returns how many it got. */
+typedef int (*offach_read_fn)(void* ud, uint32_t pos, void* dst, uint32_t n);
+
+#define OFFACH_ERR_FILE   -1
+#define OFFACH_ERR_MEMORY -2
+
+/* Loads the rules of a .set file, piece by piece (never the whole file).
+ * skip: ids not to check (already shown offline), n_skip of them. need: the
+ * size of the rules' block, once it is known. Returns the number of rules now
+ * checked each frame, or OFFACH_ERR_*. */
+int offach_load(offach_read_fn read, void* ud, const uint32_t* skip, int n_skip, uint32_t* need);
+
+/* After offach_load(): rules left out because rcheevos could not read them, and
+ * its error code for the first of them. */
+int offach_unreadable(int* first_error);
 
 /* Badges start here in the file (from the header). */
 uint32_t offach_badges_offset(void);
@@ -55,13 +73,23 @@ uint32_t offach_badges_offset(void);
 typedef void (*offach_unlock_fn)(const offach_info* info);
 void offach_frame(offach_unlock_fn on_unlock);
 
+/* The same in three parts, so that only the first has to happen at once:
+ *   offach_update()   reads every address (the frame's values)
+ *   offach_check(i)   rule i on those values; 0 when i is past the last rule.
+ *                     Any thread, any pace, but done before the next update.
+ *   offach_collect()  reports the rules that fired in the checks */
+void offach_update(void);
+int  offach_check(int i);
+void offach_collect(offach_unlock_fn on_unlock);
+
 /* Rules being checked right now. */
 int offach_active(void);
 
 /* Frees everything offach_load took. */
 void offach_unload(void);
 
-/* Supplied by the platform: reads memory at an RA address (as agent_mem_read). */
-int agent_mem_read(uint32_t ra_addr, uint8_t* dst, uint32_t n);
+/* Supplied by the platform: the 1..4 byte little-endian value at an RA address,
+ * 0 outside readable memory. Called thousands of times a frame: keep it fast. */
+uint32_t agent_mem_peek(uint32_t ra_addr, uint32_t n);
 
 #endif /* OFFLINE_ACH_H */

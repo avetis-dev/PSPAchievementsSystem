@@ -116,16 +116,41 @@ def describe(root):
     return text + (f"  ({size})" if size else "") + has
 
 
+def _decode(raw):
+    """(text, encoding): other plugins' lines must come out byte for byte as they were,
+    also when they are not UTF-8."""
+    try:
+        return raw.decode("utf-8-sig"), "utf-8"
+    except UnicodeDecodeError:
+        return raw.decode("latin-1"), "latin-1"
+
+
+def _lines(text):
+    """Splits at line ends only (str.splitlines also splits at bytes such as 0x85)."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    return lines[:-1] if lines and not lines[-1] else lines
+
+
+def _write(path, text, encoding):
+    """In one step: a PSP unplugged half-way keeps the old file, not an empty one."""
+    part = path + ".new"
+    with open(part, "w", encoding=encoding, newline="") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(part, path)
+
+
 def _edit_plugins_txt(path, report):
     """ARK's SEPLUGINS/PLUGINS.TXT: our game and pops lines on, the old plugin's lines gone."""
     want = {"game": f"game, {PRX}, on", "pops": f"pops, {PRX}, on"}
-    lines, nl = [], "\r\n"
+    lines, nl, enc = [], "\r\n", "utf-8"
     if os.path.isfile(path):
         with open(path, "rb") as f:
             raw = f.read()
-        text = raw.decode("utf-8-sig", errors="replace")
+        text, enc = _decode(raw)
         nl = "\r\n" if "\r\n" in text else "\n"
-        lines = text.splitlines()
+        lines = _lines(text)
         if not os.path.exists(path + ".bak"):
             with open(path + ".bak", "wb") as f:
                 f.write(raw)
@@ -147,8 +172,7 @@ def _edit_plugins_txt(path, report):
         out.pop()
     for k in added:
         out.append(want[k])
-    with open(path, "w", encoding="utf-8", newline="") as f:
-        f.write(nl.join(out) + nl)
+    _write(path, nl.join(out) + nl, enc)
     report.append(f"PLUGINS.TXT: game and pops lines {'added' if added else 'checked'}"
                   + (f", {removed} line(s) of the old plugin removed" if removed else "") + ".")
 
@@ -156,19 +180,41 @@ def _edit_plugins_txt(path, report):
 def _edit_simple_txt(path, report):
     """PRO / ME firmwares: game.txt and pops.txt hold '<path> 1' lines."""
     with open(path, "rb") as f:
-        text = f.read().decode("utf-8-sig", errors="replace")
+        text, enc = _decode(f.read())
     nl = "\r\n" if "\r\n" in text else "\n"
-    out = [l for l in text.splitlines()
+    out = [l for l in _lines(text)
            if "pspforxerabora.prx" not in l.lower() and not any(o in l.lower() for o in OLD_PLUGINS)]
     while out and not out[-1].strip():
         out.pop()
     out.append(f"{PRX} 1")
-    with open(path, "w", encoding="utf-8", newline="") as f:
-        f.write(nl.join(out) + nl)
+    _write(path, nl.join(out) + nl, enc)
     report.append(f"{os.path.basename(path)}: line added.")
 
 
-def install(root, files=None):
+def save_recordings(plugin_dir, report, dest=None):
+    """Copies offline play that is not synced yet from the memory stick to this computer
+    (host0/recordings: the bridge syncs it when the next game starts). The PSP keeps its own."""
+    dest = dest or os.path.join(HERE, "host0", "recordings")
+    folder = _child(plugin_dir, "rec")
+    try:
+        names = [n for n in os.listdir(folder) if n.lower().endswith(".rec")]
+    except OSError:
+        return
+    saved = 0
+    for n in sorted(names):
+        try:
+            os.makedirs(dest, exist_ok=True)
+            part = os.path.join(dest, n + ".part")
+            shutil.copyfile(os.path.join(folder, n), part)
+            os.replace(part, os.path.join(dest, n))
+            saved += 1
+        except OSError as e:
+            report.append(f"Could not copy the offline recording {n} ({e}). It is still on the PSP.")
+    if saved:
+        report.append(f"Offline play not synced yet: {saved} recording(s) copied to this computer. They sync when you start a game with the cable.")
+
+
+def install(root, files=None, recordings=None):
     """Install on the memory stick at root. Returns (ok, list of report lines)."""
     report = []
     files = files or plugin_files()
@@ -181,6 +227,7 @@ def install(root, files=None):
         sep = _child(root, "SEPLUGINS")
         dest = _child(sep, "pspforxerabora")
         os.makedirs(dest, exist_ok=True)
+        save_recordings(dest, report, recordings)
         for src in sources:
             shutil.copyfile(src, os.path.join(dest, os.path.basename(src)))
         report.append(f"Copied pspforxerabora.prx and usbhostfs.prx to {dest}.")

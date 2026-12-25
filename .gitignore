@@ -6,6 +6,13 @@
 *.SFO
 PARAM.SFO
 test_hash
+test_hash_ps1
+test_offline_ach
+test_notice
+sim_prime
+test_shared
+test_heap
+test_strtoul
 test/*.bin
 
 # release packages

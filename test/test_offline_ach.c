@@ -8,24 +8,33 @@
 #include <stdlib.h>
 #include <string.h>
 #include "offline_ach.h"
+#include "mem_load.h"
 
 #define MEM_BASE 0x00800000u
 #define MEM_SIZE 0x00800000u
 static uint8_t* s_mem;
 static int s_frame;
 
-void* offach_alloc(uint32_t size) { return malloc(size); }
+static uint32_t s_limit = 0xFFFFFFFFu;   /* a PSP with little memory */
+void* offach_alloc(uint32_t size) { return size > s_limit ? 0 : malloc(size); }
 void offach_free(void* p) { free(p); }
+static uint32_t s_temp_max;
+void* offach_alloc_temp(uint32_t size) { if (size > s_temp_max) s_temp_max = size; return malloc(size); }
+void offach_free_temp(void* p) { free(p); }
+static int read_file(void* ud, uint32_t pos, void* dst, uint32_t n)
+{
+  if (fseek((FILE*)ud, (long)pos, SEEK_SET)) return -1;
+  return (int)fread(dst, 1, n, (FILE*)ud);
+}
 
 /* the same rule as the plugin: an address with bit 27 is a PSP address */
-int agent_mem_read(uint32_t a, uint8_t* dst, uint32_t n)
+uint32_t agent_mem_peek(uint32_t a, uint32_t n)
 {
   if (a & 0x08000000u)
     a = (a & 0x3FFFFFFFu) - 0x08000000u;
   if (a < MEM_BASE || a + n > MEM_BASE + MEM_SIZE)
     return 0;
-  memcpy(dst, s_mem + (a - MEM_BASE), n);
-  return 1;
+  return mem_load(s_mem + (a - MEM_BASE), n);
 }
 
 static void on_unlock(const offach_info* i)
@@ -37,21 +46,20 @@ static void on_unlock(const offach_info* i)
 int main(int argc, char** argv)
 {
   FILE* f;
-  long len;
-  uint8_t* data;
+  uint32_t need;
   uint32_t skip[1] = { 1003 };
   int n;
 
   if (argc < 2) return 2;
   f = fopen(argv[1], "rb");
   if (!f) return 2;
-  fseek(f, 0, SEEK_END); len = ftell(f); fseek(f, 0, SEEK_SET);
-  data = (uint8_t*)malloc(len);
-  if (fread(data, 1, len, f) != (size_t)len) return 2;
-  fclose(f);
-
   s_mem = (uint8_t*)calloc(1, MEM_SIZE);
-  n = offach_load(data, (uint32_t)len, skip, 1);
+  s_limit = 100;
+  n = offach_load(read_file, f, skip, 1, &need);
+  if (n != OFFACH_ERR_MEMORY || need <= 100 || offach_active()) return 3;
+  s_limit = need;                        /* exactly what it asked for is enough */
+  n = offach_load(read_file, f, skip, 1, &need);
+  printf("NEED %u TEMP %u\n", (unsigned)need, (unsigned)s_temp_max);
   printf("LOADED %d badges_at=%u\n", n, (unsigned)offach_badges_offset());
 
   /* a pointer at RA 0x900000 to PSP 0x08A00000 (= RA 0xA00000), like PSP games */
